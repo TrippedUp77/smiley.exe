@@ -1,0 +1,217 @@
+"engine","case","round","sample","seconds","process","role","ws","private","cpu_ms","threads","handles","gpu"
+"Smiley RC2","background","1","0","2.279","RedRaptor","wallpaper","129.094","113.457","234.375","12","307","0"
+"Smiley RC2","background","1","0","2.345","smiley-host","engine","14.023","2","984.375","2","172",
+"Smiley RC2","background","1","1","3.733","RedRaptor","wallpaper","129.094","113.457","234.375","12","307","0"
+"Smiley RC2","background","1","1","3.77","smiley-host","engine","14.023","2","984.375","2","172",
+"Smiley RC2","background","1","2","5.151","RedRaptor","wallpaper","129.094","113.457","234.375","12","307","0"
+"Smiley RC2","background","1","2","5.183","smiley-host","engine","14.023","2","984.375","2","172",
+"Smiley RC2","background","1","3","6.54","RedRaptor","wallpaper","129.094","113.457","234.375","12","307","0"
+"Smiley RC2","background","1","3","6.563","smiley-host","engine","14.023","2","984.375","2","172",
+"Smiley RC2","background","1","4","7.954","RedRaptor","wallpaper","129.094","113.457","234.375","12","307","0"
+"Smiley RC2","background","1","4","7.983","smiley-host","engine","14.023","2","984.375","2","172",
+"Smiley RC2","background","1","5","9.356","RedRaptor","wallpaper","129.094","113.457","234.375","12","307","0"
+"Smiley RC2","background","1","5","9.386","smiley-host","engine","14.023","2","1000","2","172",
+"Smiley RC2","background","1","6","10.731","RedRaptor","wallpaper","129.094","113.457","234.375","12","307","0"
+"Smiley RC2","background","1","6","10.752","smiley-host","engine","14.023","2","1000","2","172",
+"Smiley RC2","background","1","7","12.109","RedRaptor","wallpaper","129.094","113.457","234.375","12","307","0"
+"Smiley RC2","background","1","7","12.139","smiley-host","engine","14.023","2","1000","2","172",
+"Smiley RC2","background","1","8","13.513","RedRaptor","wallpaper","129.469","113.574","281.25","12","307","4"
+"Smiley RC2","background","1","8","13.543","smiley-host","engine","14.023","2","1000","2","172",
+"Smiley RC2","background","2","0","0.347","RedRaptor","wallpaper","129.477","113.574","312.5","12","307","0"
+"Smiley RC2","background","2","0","0.374","smiley-host","engine","14.023","2","1015.625","2","172",
+"Smiley RC2","background","2","1","1.733","RedRaptor","wallpaper","129.477","113.574","312.5","12","307","0"
+"Smiley RC2","background","2","1","1.76","smiley-host","engine","14.023","2","1015.625","2","172",
+"Smiley RC2","background","2","2","3.164","RedRaptor","wallpaper","129.477","113.574","312.5","12","307","0"
+"Smiley RC2","background","2","2","3.211","smiley-host","engine","14.023","2","1015.625","2","172",
+"Smiley RC2","background","2","3","4.603","RedRaptor","wallpaper","129.48","113.574","312.5","12","308","0"
+"Smiley RC2","background","2","3","4.633","smiley-host","engine","14.023","2","1031.25","2","172",
+"Smiley RC2","background","2","4","6.015","RedRaptor","wallpaper","129.48","113.574","312.5","12","308","0"
+"Smiley RC2","background","2","4","6.041","smiley-host","engine","14.023","2","1046.875","2","172",
+"Smiley RC2","background","2","5","7.42","RedRaptor","wallpaper","129.48","113.574","312.5","12","308","0"
+"Smiley RC2","background","2","5","7.449","smiley-host","engine","14.023","2","1046.875","2","172",
+"Smiley RC2","background","2","6","8.834","RedRaptor","wallpaper","129.48","113.574","312.5","12","308","0"
+"Smiley RC2","background","2","6","8.863","smiley-host","engine","14.023","2","1046.875","2","172",
+"Smiley RC2","background","2","7","10.238","RedRaptor","wallpaper","129.48","113.574","312.5","12","308","0"
+"Smiley RC2","background","2","7","10.265","smiley-host","engine","14.258","2.066","1046.875","4","172",
+"Smiley RC2","background","2","8","11.643","RedRaptor","wallpaper","129.48","113.574","312.5","12","308","0"
+"Smiley RC2","background","2","8","11.675","smiley-host","engine","14.258","2.066","1046.875","4","172",
+"Smiley RC2","library open","1","0","0.359","RedRaptor","wallpaper","129.48","113.574","312.5","12","308","0"
+"Smiley RC2","library open","1","0","0.389","Smiley","engine","20.559","6.57","281.25","6","181",
+"Smiley RC2","library open","1","0","0.417","smiley-host","engine","14.258","2.066","1046.875","4","172",
+"Smiley RC2","library open","1","1","1.776","RedRaptor","wallpaper","129.48","113.574","312.5","12","308","0"
+"Smiley RC2","library open","1","1","1.798","Smiley","engine","20.559","6.57","281.25","6","181",
+"Smiley RC2","library open","1","1","1.821","smiley-host","engine","14.258","2.066","1046.875","4","172",
+"Smiley RC2","library open","1","2","3.172","RedRaptor","wallpaper","129.48","113.574","312.5","12","308","0"
+"Smiley RC2","library open","1","2","3.205","Smiley","engine","20.559","6.57","281.25","6","181",
+"Smiley RC2","library open","1","2","3.222","smiley-host","engine","14.258","2.066","1046.875","4","172",
+"Smiley RC2","library open","1","3","4.588","RedRaptor","wallpaper","129.48","113.574","312.5","12","308","0"
+"Smiley RC2","library open","1","3","4.615","Smiley","engine","20.559","6.57","281.25","6","181",
+"Smiley RC2","library open","1","3","4.642","smiley-host","engine","14.258","2.066","1046.875","4","172",
+"Smiley RC2","library open","1","4","6.001","RedRaptor","wallpaper","129.48","113.574","312.5","12","308","0"
+"Smiley RC2","library open","1","4","6.03","Smiley","engine","20.559","6.57","281.25","6","181",
+"Smiley RC2","library open","1","4","6.055","smiley-host","engine","14.258","2.066","1046.875","4","172",
+"Smiley RC2","library open","1","5","7.413","RedRaptor","wallpaper","129.48","113.574","312.5","12","308","0"
+"Smiley RC2","library open","1","5","7.439","Smiley","engine","20.559","6.57","281.25","6","181",
+"Smiley RC2","library open","1","5","7.461","smiley-host","engine","14.258","2.066","1046.875","4","172",
+"Smiley RC2","library open","1","6","8.824","RedRaptor","wallpaper","129.48","113.574","312.5","12","308","0"
+"Smiley RC2","library open","1","6","8.86","Smiley","engine","20.559","6.57","281.25","6","181",
+"Smiley RC2","library open","1","6","8.889","smiley-host","engine","14.258","2.066","1046.875","4","172",
+"Smiley RC2","library open","1","7","10.243","RedRaptor","wallpaper","129.48","113.574","312.5","12","308","0"
+"Smiley RC2","library open","1","7","10.264","Smiley","engine","20.559","6.57","281.25","6","181",
+"Smiley RC2","library open","1","7","10.291","smiley-host","engine","14.258","2.066","1046.875","4","172",
+"Smiley RC2","library open","1","8","11.671","RedRaptor","wallpaper","129.48","113.574","312.5","12","308","0"
+"Smiley RC2","library open","1","8","11.714","Smiley","engine","20.559","6.57","281.25","6","181",
+"Smiley RC2","library open","1","8","11.738","smiley-host","engine","14.258","2.066","1046.875","4","172",
+"Smiley RC2","library open","2","0","0.349","RedRaptor","wallpaper","129.613","113.68","328.125","10","306","0"
+"Smiley RC2","library open","2","0","0.38","Smiley","engine","20.574","6.602","281.25","7","181",
+"Smiley RC2","library open","2","0","0.405","smiley-host","engine","14.258","2.066","1062.5","4","172",
+"Smiley RC2","library open","2","1","1.768","RedRaptor","wallpaper","129.621","113.648","328.125","9","304","0"
+"Smiley RC2","library open","2","1","1.789","Smiley","engine","20.574","6.602","281.25","7","181",
+"Smiley RC2","library open","2","1","1.818","smiley-host","engine","14.258","2.066","1062.5","4","172",
+"Smiley RC2","library open","2","2","3.205","RedRaptor","wallpaper","129.621","113.648","328.125","9","304","0"
+"Smiley RC2","library open","2","2","3.219","Smiley","engine","20.574","6.59","281.25","7","182",
+"Smiley RC2","library open","2","2","3.248","smiley-host","engine","14.258","2.066","1062.5","4","172",
+"Smiley RC2","library open","2","3","4.634","RedRaptor","wallpaper","129.621","113.648","328.125","9","304","0"
+"Smiley RC2","library open","2","3","4.661","Smiley","engine","20.574","6.59","281.25","7","182",
+"Smiley RC2","library open","2","3","4.682","smiley-host","engine","14.258","2.066","1062.5","4","172",
+"Smiley RC2","library open","2","4","6.069","RedRaptor","wallpaper","129.621","113.648","328.125","9","304","0"
+"Smiley RC2","library open","2","4","6.099","Smiley","engine","20.574","6.59","281.25","7","182",
+"Smiley RC2","library open","2","4","6.124","smiley-host","engine","14.258","2.066","1062.5","4","172",
+"Smiley RC2","library open","2","5","7.493","RedRaptor","wallpaper","129.621","113.648","328.125","9","304","0"
+"Smiley RC2","library open","2","5","7.522","Smiley","engine","20.574","6.59","281.25","7","182",
+"Smiley RC2","library open","2","5","7.544","smiley-host","engine","14.258","2.066","1062.5","4","172",
+"Smiley RC2","library open","2","6","8.914","RedRaptor","wallpaper","129.621","113.648","328.125","9","304","0"
+"Smiley RC2","library open","2","6","8.945","Smiley","engine","20.574","6.59","281.25","7","182",
+"Smiley RC2","library open","2","6","8.963","smiley-host","engine","14.258","2.066","1062.5","4","172",
+"Smiley RC2","library open","2","7","10.313","RedRaptor","wallpaper","129.621","113.648","328.125","9","304","0"
+"Smiley RC2","library open","2","7","10.337","Smiley","engine","20.574","6.59","281.25","7","182",
+"Smiley RC2","library open","2","7","10.356","smiley-host","engine","14.258","2.066","1062.5","4","172",
+"Smiley RC2","library open","2","8","11.721","RedRaptor","wallpaper","129.621","113.648","328.125","9","304","0"
+"Smiley RC2","library open","2","8","11.745","Smiley","engine","20.574","6.59","281.25","7","182",
+"Smiley RC2","library open","2","8","11.771","smiley-host","engine","14.258","2.066","1062.5","4","172",
+"Lively 2.2.1.0","background","1","0","0.338","Lively","engine","217.23","126.008","2046.875","41","702","0"
+"Lively 2.2.1.0","background","1","0","0.363","RedRaptor","wallpaper","133.191","114.254","250","12","308","0"
+"Lively 2.2.1.0","background","1","0","0.389","Lively.Watchdog","engine","18.273","13.113","31.25","12","232",
+"Lively 2.2.1.0","background","1","1","1.757","Lively","engine","217.297","126.02","2046.875","41","702","0"
+"Lively 2.2.1.0","background","1","1","1.771","RedRaptor","wallpaper","133.191","114.254","250","12","308","0"
+"Lively 2.2.1.0","background","1","1","1.785","Lively.Watchdog","engine","18.273","13.113","31.25","12","232",
+"Lively 2.2.1.0","background","1","2","3.136","Lively","engine","217.316","126.039","2062.5","41","702","0"
+"Lively 2.2.1.0","background","1","2","3.166","RedRaptor","wallpaper","133.191","114.254","250","12","308","0"
+"Lively 2.2.1.0","background","1","2","3.195","Lively.Watchdog","engine","18.273","13.113","31.25","12","232",
+"Lively 2.2.1.0","background","1","3","4.551","Lively","engine","217.332","126.039","2062.5","41","702","0"
+"Lively 2.2.1.0","background","1","3","4.573","RedRaptor","wallpaper","133.191","114.254","265.625","12","308","0"
+"Lively 2.2.1.0","background","1","3","4.602","Lively.Watchdog","engine","18.273","13.113","31.25","12","232",
+"Lively 2.2.1.0","background","1","4","5.979","Lively","engine","217.336","126.039","2062.5","41","702","0"
+"Lively 2.2.1.0","background","1","4","6.002","RedRaptor","wallpaper","133.191","114.254","265.625","12","308","0"
+"Lively 2.2.1.0","background","1","4","6.031","Lively.Watchdog","engine","18.273","13.113","31.25","12","232",
+"Lively 2.2.1.0","background","1","5","7.381","Lively","engine","217.375","126.055","2062.5","41","702","0"
+"Lively 2.2.1.0","background","1","5","7.411","RedRaptor","wallpaper","133.191","114.254","265.625","12","308","0"
+"Lively 2.2.1.0","background","1","5","7.44","Lively.Watchdog","engine","18.273","13.113","31.25","12","232",
+"Lively 2.2.1.0","background","1","6","8.812","Lively","engine","217.457","126.105","2062.5","41","702","0"
+"Lively 2.2.1.0","background","1","6","8.836","RedRaptor","wallpaper","133.191","114.254","265.625","12","308","0"
+"Lively 2.2.1.0","background","1","6","8.85","Lively.Watchdog","engine","18.273","13.113","31.25","12","232",
+"Lively 2.2.1.0","background","1","7","10.186","Lively","engine","217.562","126.113","2093.75","41","702","0"
+"Lively 2.2.1.0","background","1","7","10.204","RedRaptor","wallpaper","133.191","114.254","265.625","12","308","0"
+"Lively 2.2.1.0","background","1","7","10.228","Lively.Watchdog","engine","18.273","13.113","31.25","12","232",
+"Lively 2.2.1.0","background","1","8","11.601","Lively","engine","217.562","126.113","2093.75","41","702","0"
+"Lively 2.2.1.0","background","1","8","11.631","RedRaptor","wallpaper","133.191","114.254","265.625","12","308","0"
+"Lively 2.2.1.0","background","1","8","11.658","Lively.Watchdog","engine","18.273","13.113","31.25","12","232",
+"Lively 2.2.1.0","background","2","0","0.34","Lively","engine","217.457","125.965","2093.75","39","702","0"
+"Lively 2.2.1.0","background","2","0","0.359","RedRaptor","wallpaper","133.191","114.254","281.25","12","308","0"
+"Lively 2.2.1.0","background","2","0","0.383","Lively.Watchdog","engine","18.328","13.066","31.25","11","227",
+"Lively 2.2.1.0","background","2","1","1.746","Lively","engine","217.461","125.965","2093.75","39","702","0"
+"Lively 2.2.1.0","background","2","1","1.769","RedRaptor","wallpaper","133.191","114.254","281.25","12","308","0"
+"Lively 2.2.1.0","background","2","1","1.792","Lively.Watchdog","engine","18.328","13.066","31.25","11","227",
+"Lively 2.2.1.0","background","2","2","3.141","Lively","engine","217.449","125.965","2109.375","39","702","0"
+"Lively 2.2.1.0","background","2","2","3.17","RedRaptor","wallpaper","133.191","114.254","281.25","12","308","0"
+"Lively 2.2.1.0","background","2","2","3.185","Lively.Watchdog","engine","18.328","13.066","31.25","11","227",
+"Lively 2.2.1.0","background","2","3","4.54","Lively","engine","217.449","125.965","2109.375","39","702","0"
+"Lively 2.2.1.0","background","2","3","4.568","RedRaptor","wallpaper","133.191","114.254","281.25","12","308","0"
+"Lively 2.2.1.0","background","2","3","4.597","Lively.Watchdog","engine","18.328","13.066","31.25","11","227",
+"Lively 2.2.1.0","background","2","4","5.969","Lively","engine","217.668","126.043","2125","39","708","0"
+"Lively 2.2.1.0","background","2","4","5.989","RedRaptor","wallpaper","133.195","114.254","281.25","12","309","0"
+"Lively 2.2.1.0","background","2","4","6.012","Lively.Watchdog","engine","18.297","12.988","31.25","9","227",
+"Lively 2.2.1.0","background","2","5","7.388","Lively","engine","233.453","131.273","2562.5","45","881","0"
+"Lively 2.2.1.0","background","2","5","7.419","RedRaptor","wallpaper","133.195","114.254","281.25","12","309","0"
+"Lively 2.2.1.0","background","2","5","7.449","Lively.Watchdog","engine","18.297","12.988","31.25","9","227",
+"Lively 2.2.1.0","background","2","6","8.807","Lively","engine","233.453","131.273","2562.5","45","881","0"
+"Lively 2.2.1.0","background","2","6","8.837","RedRaptor","wallpaper","133.195","114.254","281.25","12","309","0"
+"Lively 2.2.1.0","background","2","6","8.875","Lively.Watchdog","engine","18.297","12.988","31.25","9","227",
+"Lively 2.2.1.0","background","2","7","10.214","Lively","engine","233.453","131.273","2562.5","45","881","0"
+"Lively 2.2.1.0","background","2","7","10.242","RedRaptor","wallpaper","133.195","114.254","281.25","12","309","0"
+"Lively 2.2.1.0","background","2","7","10.268","Lively.Watchdog","engine","18.297","12.988","31.25","9","227",
+"Lively 2.2.1.0","background","2","8","11.641","Lively","engine","233.387","131.184","2578.125","44","878","0"
+"Lively 2.2.1.0","background","2","8","11.669","RedRaptor","wallpaper","133.195","114.254","281.25","12","309","0"
+"Lively 2.2.1.0","background","2","8","11.683","Lively.Watchdog","engine","18.297","12.988","31.25","9","227",
+"Lively 2.2.1.0","library open","1","0","0.365","Lively","engine","234.742","131.812","2703.125","47","896","0"
+"Lively 2.2.1.0","library open","1","0","0.394","Lively.UI.WinUI","engine","367.707","256.836","7015.625","57","1221","3"
+"Lively 2.2.1.0","library open","1","0","0.425","RedRaptor","wallpaper","133.195","114.254","281.25","12","309","0"
+"Lively 2.2.1.0","library open","1","0","0.452","Lively.Watchdog","engine","18.297","12.988","31.25","9","227",
+"Lively 2.2.1.0","library open","1","1","1.816","Lively","engine","234.746","131.816","2703.125","47","896","0"
+"Lively 2.2.1.0","library open","1","1","1.845","Lively.UI.WinUI","engine","369.207","258.34","7640.625","57","1220","3"
+"Lively 2.2.1.0","library open","1","1","1.869","RedRaptor","wallpaper","133.195","114.254","281.25","12","309","0"
+"Lively 2.2.1.0","library open","1","1","1.898","Lively.Watchdog","engine","18.297","12.988","31.25","9","227",
+"Lively 2.2.1.0","library open","1","2","3.283","Lively","engine","234.75","131.816","2703.125","47","896","0"
+"Lively 2.2.1.0","library open","1","2","3.315","Lively.UI.WinUI","engine","369.754","258.906","8062.5","57","1218","3"
+"Lively 2.2.1.0","library open","1","2","3.341","RedRaptor","wallpaper","133.195","114.254","281.25","12","309","0"
+"Lively 2.2.1.0","library open","1","2","3.369","Lively.Watchdog","engine","18.297","12.988","31.25","9","227",
+"Lively 2.2.1.0","library open","1","3","4.721","Lively","engine","234.75","131.816","2703.125","47","896","0"
+"Lively 2.2.1.0","library open","1","3","4.768","Lively.UI.WinUI","engine","370.773","259.906","8484.375","57","1218","3"
+"Lively 2.2.1.0","library open","1","3","4.796","RedRaptor","wallpaper","133.195","114.254","281.25","12","309","0"
+"Lively 2.2.1.0","library open","1","3","4.822","Lively.Watchdog","engine","18.297","12.988","31.25","9","227",
+"Lively 2.2.1.0","library open","1","4","6.204","Lively","engine","234.75","131.816","2703.125","47","896","0"
+"Lively 2.2.1.0","library open","1","4","6.234","Lively.UI.WinUI","engine","369.797","258.953","9171.875","58","1218","3"
+"Lively 2.2.1.0","library open","1","4","6.262","RedRaptor","wallpaper","133.195","114.254","281.25","12","309","0"
+"Lively 2.2.1.0","library open","1","4","6.29","Lively.Watchdog","engine","18.297","12.988","31.25","9","227",
+"Lively 2.2.1.0","library open","1","5","7.666","Lively","engine","234.723","131.766","2703.125","46","893","0"
+"Lively 2.2.1.0","library open","1","5","7.698","Lively.UI.WinUI","engine","369.801","258.953","9828.125","58","1221","3"
+"Lively 2.2.1.0","library open","1","5","7.723","RedRaptor","wallpaper","133.195","114.254","281.25","12","309","0"
+"Lively 2.2.1.0","library open","1","5","7.753","Lively.Watchdog","engine","18.297","12.988","31.25","9","227",
+"Lively 2.2.1.0","library open","1","6","9.11","Lively","engine","234.723","131.766","2703.125","46","893","0"
+"Lively 2.2.1.0","library open","1","6","9.14","Lively.UI.WinUI","engine","369.801","258.953","10750","58","1219","3"
+"Lively 2.2.1.0","library open","1","6","9.169","RedRaptor","wallpaper","133.195","114.254","281.25","12","309","0"
+"Lively 2.2.1.0","library open","1","6","9.197","Lively.Watchdog","engine","18.297","12.988","31.25","9","227",
+"Lively 2.2.1.0","library open","1","7","10.56","Lively","engine","234.723","131.766","2703.125","46","893","0"
+"Lively 2.2.1.0","library open","1","7","10.592","Lively.UI.WinUI","engine","369.805","258.957","11515.625","58","1221","4"
+"Lively 2.2.1.0","library open","1","7","10.618","RedRaptor","wallpaper","133.195","114.254","281.25","12","309","0"
+"Lively 2.2.1.0","library open","1","7","10.645","Lively.Watchdog","engine","18.297","12.988","31.25","9","227",
+"Lively 2.2.1.0","library open","1","8","12.035","Lively","engine","234.727","131.766","2703.125","46","891","0"
+"Lively 2.2.1.0","library open","1","8","12.065","Lively.UI.WinUI","engine","370.707","261.484","12562.5","58","1219","3"
+"Lively 2.2.1.0","library open","1","8","12.089","RedRaptor","wallpaper","133.195","114.254","281.25","12","309","0"
+"Lively 2.2.1.0","library open","1","8","12.112","Lively.Watchdog","engine","18.297","12.988","31.25","9","227",
+"Lively 2.2.1.0","library open","2","0","0.366","Lively","engine","234.629","131.656","2718.75","44","892","0"
+"Lively 2.2.1.0","library open","2","0","0.387","Lively.UI.WinUI","engine","360.684","249.957","16437.5","52","1220","3"
+"Lively 2.2.1.0","library open","2","0","0.411","RedRaptor","wallpaper","133.133","114.145","281.25","9","307","0"
+"Lively 2.2.1.0","library open","2","0","0.442","Lively.Watchdog","engine","18.277","12.949","31.25","8","227",
+"Lively 2.2.1.0","library open","2","1","1.804","Lively","engine","234.598","131.602","2718.75","43","889","0"
+"Lively 2.2.1.0","library open","2","1","1.826","Lively.UI.WinUI","engine","362.191","251.465","17843.75","52","1223","3"
+"Lively 2.2.1.0","library open","2","1","1.851","RedRaptor","wallpaper","133.133","114.145","281.25","9","307","0"
+"Lively 2.2.1.0","library open","2","1","1.881","Lively.Watchdog","engine","18.277","12.949","31.25","8","227",
+"Lively 2.2.1.0","library open","2","2","3.254","Lively","engine","234.598","131.602","2718.75","43","889","0"
+"Lively 2.2.1.0","library open","2","2","3.282","Lively.UI.WinUI","engine","362.199","251.465","18765.625","52","1220","3"
+"Lively 2.2.1.0","library open","2","2","3.308","RedRaptor","wallpaper","133.141","114.113","281.25","8","305","0"
+"Lively 2.2.1.0","library open","2","2","3.335","Lively.Watchdog","engine","18.27","12.91","31.25","7","225",
+"Lively 2.2.1.0","library open","2","3","4.699","Lively","engine","234.531","131.512","2718.75","42","885","0"
+"Lively 2.2.1.0","library open","2","3","4.751","Lively.UI.WinUI","engine","362.199","251.465","19750","52","1222","3"
+"Lively 2.2.1.0","library open","2","3","4.777","RedRaptor","wallpaper","133.141","114.113","281.25","8","305","0"
+"Lively 2.2.1.0","library open","2","3","4.805","Lively.Watchdog","engine","18.27","12.91","31.25","7","225",
+"Lively 2.2.1.0","library open","2","4","6.173","Lively","engine","234.531","131.512","2718.75","42","885","0"
+"Lively 2.2.1.0","library open","2","4","6.199","Lively.UI.WinUI","engine","362.199","251.465","20406.25","52","1222","3"
+"Lively 2.2.1.0","library open","2","4","6.219","RedRaptor","wallpaper","133.141","114.113","281.25","8","305","0"
+"Lively 2.2.1.0","library open","2","4","6.246","Lively.Watchdog","engine","18.27","12.91","31.25","7","225",
+"Lively 2.2.1.0","library open","2","5","7.604","Lively","engine","234.531","131.512","2734.375","42","885","0"
+"Lively 2.2.1.0","library open","2","5","7.633","Lively.UI.WinUI","engine","362.223","251.465","21281.25","52","1223","4"
+"Lively 2.2.1.0","library open","2","5","7.664","RedRaptor","wallpaper","133.141","114.113","281.25","8","305","0"
+"Lively 2.2.1.0","library open","2","5","7.69","Lively.Watchdog","engine","18.27","12.91","31.25","7","225",
+"Lively 2.2.1.0","library open","2","6","9.073","Lively","engine","234.531","131.512","2734.375","42","885","0"
+"Lively 2.2.1.0","library open","2","6","9.133","Lively.UI.WinUI","engine","362.281","251.523","21968.75","52","1222","4"
+"Lively 2.2.1.0","library open","2","6","9.159","RedRaptor","wallpaper","133.141","114.113","281.25","8","305","0"
+"Lively 2.2.1.0","library open","2","6","9.188","Lively.Watchdog","engine","18.27","12.91","31.25","7","225",
+"Lively 2.2.1.0","library open","2","7","10.561","Lively","engine","234.531","131.512","2734.375","42","885","0"
+"Lively 2.2.1.0","library open","2","7","10.594","Lively.UI.WinUI","engine","362.281","251.523","22781.25","52","1221","3"
+"Lively 2.2.1.0","library open","2","7","10.622","RedRaptor","wallpaper","133.141","114.113","281.25","8","305","0"
+"Lively 2.2.1.0","library open","2","7","10.649","Lively.Watchdog","engine","18.27","12.91","31.25","7","225",
+"Lively 2.2.1.0","library open","2","8","12.02","Lively","engine","234.586","131.594","2750","44","890","0"
+"Lively 2.2.1.0","library open","2","8","12.051","Lively.UI.WinUI","engine","362.305","251.57","23468.75","53","1222","3"
+"Lively 2.2.1.0","library open","2","8","12.09","RedRaptor","wallpaper","133.141","114.113","281.25","8","305","0"
+"Lively 2.2.1.0","library open","2","8","12.12","Lively.Watchdog","engine","18.27","12.91","31.25","7","225",

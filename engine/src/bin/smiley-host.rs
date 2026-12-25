@@ -1,0 +1,651 @@
+#![windows_subsystem = "windows"]
+use anyhow::{Context, Result, ensure};
+use smiley::{
+    control::*,
+    desktop::*,
+    library::*,
+    player::Player,
+    properties::{CHANGE, CHANGED},
+};
+use std::{
+    cell::Cell,
+    ptr::{null, null_mut},
+    time::{Duration, Instant},
+};
+use windows_sys::{
+    Win32::{
+        Foundation::*,
+        System::{
+            LibraryLoader::*, Power::*, RemoteDesktop::*,
+            SystemServices::GUID_CONSOLE_DISPLAY_STATE, Threading::*,
+        },
+        UI::{Accessibility::*, HiDpi::*, Input::*, Shell::*, WindowsAndMessaging::*},
+    },
+    core::w,
+};
+
+const TRAY: u32 = WM_APP + 1;
+const CHECK: u32 = WM_APP + 2;
+const POWER: u32 = WM_APP + 3;
+thread_local! {
+    static TASKBAR: Cell<u32> = const { Cell::new(0) };
+    static HOST: Cell<HWND> = const { Cell::new(null_mut()) };
+    static LAYERS: Cell<(HWND, HWND, HWND)> = const { Cell::new((null_mut(), null_mut(), null_mut())) };
+}
+
+unsafe extern "system" fn event(
+    _: HWINEVENTHOOK,
+    kind: u32,
+    hwnd: HWND,
+    _: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    if kind == EVENT_OBJECT_REORDER {
+        let (parent, icon, wallpaper) = LAYERS.get();
+        if hwnd.is_null() || ![parent, icon, wallpaper].contains(&hwnd) {
+            return;
+        }
+    }
+    HOST.with(|h| unsafe {
+        PostMessageW(h.get(), CHECK, 0, 0);
+    });
+}
+unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
+    unsafe {
+        match m {
+            id if id != 0 && id == TASKBAR.get() => {
+                PostMessageW(h, id, 0, 0);
+                0
+            }
+            WM_POWERBROADCAST => {
+                let state = match a as u32 {
+                    PBT_POWERSETTINGCHANGE if b != 0 => {
+                        let v = &*(b as *const POWERBROADCAST_SETTING);
+                        if v.DataLength == 4 && v.Data[0] == 0 {
+                            1
+                        } else {
+                            2
+                        }
+                    }
+                    PBT_APMSUSPEND => 3,
+                    PBT_APMRESUMEAUTOMATIC | PBT_APMRESUMESUSPEND => 4,
+                    _ => 0,
+                };
+                PostMessageW(h, POWER, state, 0);
+                1
+            }
+            WM_DISPLAYCHANGE | WM_SETTINGCHANGE | WM_DPICHANGED => {
+                PostMessageW(h, CHECK, 1, 0);
+                0
+            }
+            WM_WTSSESSION_CHANGE => {
+                PostMessageW(
+                    h,
+                    POWER,
+                    if a as u32 == WTS_SESSION_LOCK {
+                        5
+                    } else if a as u32 == WTS_SESSION_UNLOCK {
+                        6
+                    } else {
+                        0
+                    },
+                    0,
+                );
+                0
+            }
+            WM_CLOSE | WM_ENDSESSION => {
+                PostQuitMessage(0);
+                0
+            }
+            _ => DefWindowProcW(h, m, a, b),
+        }
+    }
+}
+fn tray(h: HWND, add: bool) {
+    unsafe {
+        let mut icon = NOTIFYICONDATAW {
+            cbSize: size_of::<NOTIFYICONDATAW>() as _,
+            hWnd: h,
+            uID: 1,
+            uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
+            uCallbackMessage: TRAY,
+            hIcon: LoadIconW(GetModuleHandleW(null()), 101usize as _),
+            ..Default::default()
+        };
+        let label = wide("smiley.exe  •  Wallpaper controls");
+        icon.szTip[..label.len()].copy_from_slice(&label);
+        Shell_NotifyIconW(if add { NIM_ADD } else { NIM_DELETE }, &icon);
+    }
+}
+fn menu(h: HWND, paused: bool) {
+    unsafe {
+        let menu = CreatePopupMenu();
+        for (id, t) in [
+            (OPEN, "&Open Smiley"),
+            (TOGGLE, if paused { "&Resume" } else { "&Pause" }),
+            (REQUEST_EXIT, "E&xit"),
+        ] {
+            AppendMenuW(menu, MF_STRING, id, wide(t).as_ptr());
+        }
+        let mut p = POINT::default();
+        GetCursorPos(&mut p);
+        // Windows requires foreground ownership for a user-invoked tray menu to dismiss.
+        SetForegroundWindow(h);
+        let id = TrackPopupMenu(
+            menu,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            p.x,
+            p.y,
+            0,
+            h,
+            null(),
+        );
+        if id != 0 {
+            PostMessageW(h, ACTION, id as _, 0);
+        }
+        DestroyMenu(menu);
+        PostMessageW(h, WM_NULL, 0, 0);
+    }
+}
+#[derive(Default)]
+struct Host {
+    config: Config,
+    player: Option<Player>,
+    video: bool,
+    placed: Option<(Desktop, [i32; 4])>,
+    manual: bool,
+    off: bool,
+    sleep: bool,
+    locked: bool,
+    paused: bool,
+    failures: u32,
+    retry: Option<Instant>,
+    status: String,
+    started: Option<Instant>,
+    shell_requested: bool,
+    last_point: Option<Instant>,
+    settling: u32,
+    request: isize,
+    ready: bool,
+}
+impl Host {
+    fn report(&mut self, s: String) {
+        if s != self.status {
+            let _ = save("status.txt", s.as_bytes());
+            unsafe {
+                let ui = FindWindowW(ui_name().as_ptr(), null());
+                if !ui.is_null() {
+                    PostMessageW(ui, REFRESH_STATUS, 0, 0);
+                }
+            }
+            self.status = s
+        }
+    }
+    fn reload(&mut self) -> bool {
+        self.request = 0;
+        let c = Config::load();
+        let changed = self.config.screen != c.screen
+            || self.config.selected != c.selected
+            || self.config.trusted.contains(&c.selected) != c.trusted.contains(&c.selected);
+        let released = !changed || self.stop();
+        if c.selected.is_empty() {
+            self.manual = false;
+        }
+        self.config = c;
+        self.failures = 0;
+        self.retry = None;
+        self.started = Some(Instant::now());
+        released
+    }
+    fn stop(&mut self) -> bool {
+        let released = self.player.take().is_none_or(|mut p| p.shutdown());
+        self.placed = None;
+        LAYERS.set((null_mut(), null_mut(), null_mut()));
+        self.paused = false;
+        self.settling = 0;
+        released
+    }
+    fn sync(&mut self) -> Result<u32> {
+        let cfg = &self.config;
+        if cfg.selected.is_empty() {
+            self.stop();
+            self.report("Idle • choose a wallpaper".into());
+            return Ok(INFINITE);
+        }
+        let screens = monitors();
+        let Some((_, r, work)) = screens
+            .iter()
+            .find(|m| cfg.screen.is_empty() || m.0 == cfg.screen)
+        else {
+            self.stop();
+            self.report("Waiting for selected display".into());
+            return Ok(5000);
+        };
+        let paused = self.manual
+            || self.off
+            || self.sleep
+            || self.locked
+            || if cfg.fullscreen != 0 && fullscreen(*r) {
+                cfg.fullscreen == 1
+            } else {
+                !cfg.always && covered(*r, *work)
+            };
+        if paused && (cfg.stop || self.player.is_none()) {
+            self.stop();
+            self.report("Paused • player stopped".into());
+            return Ok(3000);
+        }
+        let ctx = desktop(!self.shell_requested);
+        self.shell_requested = true;
+        let Ok(d) = ctx else {
+            self.stop();
+            self.shell_requested = false;
+            self.report("Waiting for Explorer".into());
+            return Ok(3000);
+        };
+        if self.player.is_none() {
+            if self.failures >= 4 {
+                return Ok(INFINITE);
+            }
+            if let Some(t) = self.retry
+                && t > Instant::now()
+            {
+                return Ok((t - Instant::now()).as_millis().max(1) as u32);
+            }
+            let item = Item::load(&cfg.selected)?;
+            item.authorized(cfg)?;
+            let player = match item.backend() {
+                "Native" => Player::launch(
+                    &item.entry,
+                    item.info.arguments.as_deref().unwrap_or(""),
+                    &item.base,
+                    item.clicks(),
+                )?,
+                kind => {
+                    let exe = binary(&format!("smiley-{}", kind.to_lowercase()));
+                    Player::launch(
+                        &exe,
+                        &item.id,
+                        exe.parent().context("Missing player folder")?,
+                        kind == "Web",
+                    )?
+                }
+            };
+            self.ready = matches!(item.backend(), "Image" | "Native");
+            self.video = item.backend() == "Video";
+            self.player = Some(player);
+        }
+        let p = self.player.as_mut().unwrap();
+        let found = if self.video {
+            p.find()
+                .context("Video playback failed. Check the file, codecs and Diagnostics")
+        } else {
+            p.find()
+        };
+        if !found? {
+            return Ok(45);
+        }
+        let window = p.window;
+        let placement = (d, [r.left, r.top, r.right, r.bottom]);
+        let actual = rect(p.window);
+        let place = self.placed != Some(placement)
+            || unsafe { GetParent(p.window) } != d.parent
+            || [actual.left, actual.top, actual.right, actual.bottom] != placement.1;
+        if place {
+            ensure!(self.settling < 8, "Player resisted monitor placement");
+            self.settling += 1;
+            attach(p.window, d, *r)?;
+            self.placed = Some(placement);
+            LAYERS.set((d.parent, d.after, p.window));
+            unsafe {
+                ShowWindowAsync(p.window, if paused { SW_HIDE } else { SW_SHOWNOACTIVATE });
+            }
+            self.report("Placing wallpaper…".into());
+            return Ok(90);
+        }
+        if self.settling != 0 || self.paused != paused {
+            self.settling = 0;
+            unsafe {
+                ShowWindowAsync(p.window, if paused { SW_HIDE } else { SW_SHOWNOACTIVATE });
+            }
+            self.paused = paused;
+            let state = if paused { "Paused" } else { "Playing" };
+            let mut status = format!(
+                "{state} • pid {} • {} × {} • HWND {:?}",
+                p.id,
+                r.right - r.left,
+                r.bottom - r.top,
+                p.window
+            );
+            if let Some(at) = self.started.take() {
+                status += &format!(" • {} ms to attach", at.elapsed().as_millis())
+            }
+            self.report(status);
+        }
+        if !paused {
+            repair_order(window, d);
+        }
+        if self.ready && !paused && self.request != 0 {
+            unsafe {
+                let ui = FindWindowW(ui_name().as_ptr(), null());
+                if !ui.is_null() {
+                    PostMessageW(ui, APPLIED, 0, self.request);
+                }
+            }
+            self.request = 0;
+        }
+        if self.player.as_ref().unwrap().started.elapsed().as_secs() > 60 {
+            self.failures = 0
+        }
+        Ok(3000)
+    }
+    fn check(&mut self) -> u32 {
+        match self.sync() {
+            Ok(ms) => ms,
+            Err(e) => {
+                self.stop();
+                self.request = 0;
+                self.failures += 1;
+                let delay = 1u32 << self.failures.min(4);
+                self.retry = Some(Instant::now() + Duration::from_secs(delay as _));
+                self.report(format!(
+                    "{} • {e:#}",
+                    if self.failures >= 4 {
+                        "Stopped after 4 errors. Reapply to retry"
+                    } else {
+                        "Retrying"
+                    }
+                ));
+                delay * 1000
+            }
+        }
+    }
+    fn input(&mut self, b: isize) {
+        unsafe {
+            let Some(player) = &self.player else { return };
+            if self.config.pointer == 2 || self.paused || self.placed.is_none() {
+                return;
+            }
+            let mut raw = RAWINPUT::default();
+            let mut n = size_of::<RAWINPUT>() as u32;
+            if GetRawInputData(
+                b as _,
+                RID_INPUT,
+                &mut raw as *mut _ as _,
+                &mut n,
+                size_of::<RAWINPUTHEADER>() as _,
+            ) == u32::MAX
+                || raw.header.dwType != RIM_TYPEMOUSE
+            {
+                return;
+            }
+            let down = raw.data.mouse.Anonymous.ulButtons & RI_MOUSE_LEFT_BUTTON_DOWN != 0;
+            if !down
+                && self.last_point.is_some_and(|t| {
+                    t.elapsed() < Duration::from_millis(if self.config.slow_input { 33 } else { 8 })
+                })
+            {
+                return;
+            }
+            self.last_point = Some(Instant::now());
+            let mut point = POINT::default();
+            if GetCursorPos(&mut point) == 0 {
+                return;
+            }
+            let root = GetAncestor(WindowFromPoint(point), GA_ROOT);
+            if root != GetShellWindow()
+                && root != self.placed.unwrap().0.parent
+                && !(class(root) == "WorkerW" && pid(root) == pid(GetShellWindow()))
+            {
+                return;
+            }
+            player.pointer(point, down && self.config.pointer == 0);
+        }
+    }
+}
+fn fullscreen(r: RECT) -> bool {
+    unsafe {
+        let h = GetForegroundWindow();
+        if h.is_null()
+            || IsIconic(h) != 0
+            || IsWindowVisible(h) == 0
+            || matches!(
+                class(h).as_str(),
+                "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+            )
+        {
+            return false;
+        }
+        let a = rect(h);
+        GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION == 0
+            && a.left <= r.left
+            && a.top <= r.top
+            && a.right >= r.right
+            && a.bottom >= r.bottom
+    }
+}
+fn run() -> Result<()> {
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let name = class_name();
+        let lock = CreateMutexW(null(), 0, name.as_ptr());
+        if lock.is_null() || GetLastError() == ERROR_ALREADY_EXISTS {
+            return Ok(());
+        }
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(proc),
+            lpszClassName: name.as_ptr(),
+            hInstance: GetModuleHandleW(null()),
+            ..Default::default()
+        };
+        RegisterClassW(&wc);
+        let h = CreateWindowExW(
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            name.as_ptr(),
+            name.as_ptr(),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            null_mut(),
+            null_mut(),
+            wc.hInstance,
+            null(),
+        );
+        ensure!(!h.is_null(), "Unable to initialize host");
+        HOST.set(h);
+        let restart = RegisterWindowMessageW(w!("TaskbarCreated"));
+        TASKBAR.set(restart);
+        let power = RegisterPowerSettingNotification(
+            h,
+            &GUID_CONSOLE_DISPLAY_STATE,
+            DEVICE_NOTIFY_WINDOW_HANDLE,
+        );
+        WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
+        let hook = SetWinEventHook(
+            EVENT_SYSTEM_FOREGROUND,
+            EVENT_SYSTEM_FOREGROUND,
+            null_mut(),
+            Some(event),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT,
+        );
+        let reorder_hook = SetWinEventHook(
+            EVENT_OBJECT_REORDER,
+            EVENT_OBJECT_REORDER,
+            null_mut(),
+            Some(event),
+            0,
+            0,
+            WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
+        );
+        let raw = RAWINPUTDEVICE {
+            usUsagePage: 1,
+            usUsage: 2,
+            dwFlags: RIDEV_INPUTSINK,
+            hwndTarget: h,
+        };
+        tray(h, true);
+        let mut state = Host::default();
+        state.reload();
+        if std::env::args().nth(1).as_deref() == Some("--apply") {
+            state.request = std::env::args()
+                .nth(2)
+                .and_then(|s| s.parse().ok())
+                .unwrap_or_default();
+        }
+        let mut tick = true;
+        let mut listening = false;
+        'main: loop {
+            if tick {
+                KillTimer(h, 1);
+                let wait = state.check();
+                if wait != INFINITE {
+                    SetTimer(h, 1, wait, None);
+                }
+                let want = state.config.pointer != 2 && state.player.is_some() && !state.paused;
+                if listening != want {
+                    let device = if want {
+                        raw
+                    } else {
+                        RAWINPUTDEVICE {
+                            dwFlags: RIDEV_REMOVE,
+                            hwndTarget: null_mut(),
+                            ..raw
+                        }
+                    };
+                    if RegisterRawInputDevices(&device, 1, size_of_val(&device) as _) != 0 {
+                        listening = want;
+                    }
+                }
+                tick = false;
+            }
+            let handle = state.player.as_ref().map(|p| p.process);
+            let result = MsgWaitForMultipleObjectsEx(
+                handle.is_some() as _,
+                handle.as_ref().map_or(null(), |p| p),
+                INFINITE,
+                QS_ALLINPUT,
+                MWMO_INPUTAVAILABLE,
+            );
+            if result == WAIT_FAILED {
+                break;
+            }
+            if result == WAIT_OBJECT_0 && handle.is_some() {
+                tick = true;
+            }
+            let mut m = MSG::default();
+            while PeekMessageW(&mut m, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                match m.message {
+                    WM_QUIT => {
+                        let ui = FindWindowW(ui_name().as_ptr(), null());
+                        if !ui.is_null() {
+                            PostMessageW(ui, WM_CLOSE, 0, 0);
+                        }
+                        break 'main;
+                    }
+                    READY
+                        if state
+                            .player
+                            .as_ref()
+                            .is_some_and(|p| p.id as usize == m.wParam) =>
+                    {
+                        state.ready = true;
+                        tick = true;
+                    }
+                    ACTION => {
+                        if m.wParam == CHANGE {
+                            if let Some(p) = &state.player
+                                && !p.window.is_null()
+                                && pid(p.window) == p.id
+                                && class(p.window) == "Smiley.Media"
+                            {
+                                PostMessageW(p.window, CHANGED, m.lParam as _, 0);
+                            }
+                            continue;
+                        }
+                        match m.wParam {
+                            APPLY => {
+                                state.reload();
+                                state.request = m.lParam;
+                            }
+                            RELOAD => {
+                                if state.reload() {
+                                    confirm_reload(m.lParam);
+                                }
+                            }
+                            PAUSE => state.manual = true,
+                            RESUME => state.manual = false,
+                            TOGGLE => state.manual = !state.manual,
+                            OPEN => open_ui(),
+                            REQUEST_EXIT => show_library(true),
+                            QUIT => {
+                                let ui = FindWindowW(ui_name().as_ptr(), null());
+                                if !ui.is_null() {
+                                    PostMessageW(ui, WM_CLOSE, 0, 0);
+                                }
+                                break 'main;
+                            }
+                            _ => {}
+                        }
+                        tick = true
+                    }
+                    POWER => {
+                        match m.wParam {
+                            1 => state.off = true,
+                            2 => state.off = false,
+                            3 => state.sleep = true,
+                            4 => state.sleep = false,
+                            5 => state.locked = true,
+                            6 => state.locked = false,
+                            _ => {}
+                        }
+                        tick = true
+                    }
+                    TRAY => match m.lParam as u32 {
+                        WM_LBUTTONDBLCLK => open_ui(),
+                        WM_RBUTTONUP => menu(h, state.manual),
+                        _ => {}
+                    },
+                    WM_INPUT => {
+                        state.input(m.lParam);
+                        DispatchMessageW(&m);
+                    }
+                    CHECK | WM_TIMER => tick = true,
+                    x if x == restart => {
+                        tray(h, true);
+                        state.shell_requested = false;
+                        state.failures = 0;
+                        state.retry = None;
+                        tick = true
+                    }
+                    _ => {
+                        TranslateMessage(&m);
+                        DispatchMessageW(&m);
+                    }
+                }
+            }
+        }
+        state.stop();
+        state.report("Offline".into());
+        tray(h, false);
+        UnhookWinEvent(hook);
+        if !reorder_hook.is_null() {
+            UnhookWinEvent(reorder_hook);
+        }
+        UnregisterPowerSettingNotification(power);
+        WTSUnRegisterSessionNotification(h);
+        DestroyWindow(h);
+        CloseHandle(lock);
+        Ok(())
+    }
+}
+fn main() {
+    if let Err(e) = run() {
+        let _ = save("status.txt", format!("{e:#}").as_bytes());
+    }
+}

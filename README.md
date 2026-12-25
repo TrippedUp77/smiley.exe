@@ -1,0 +1,81 @@
+# smiley.exe
+
+**Because it makes you smile.**
+
+Windows 11 x64 · 0.4.0-rc.2 · Native Rust and Win32
+
+A lightweight, retro-styled wallpaper engine written in native Rust for Windows 11. The library and host use Win32; native executable wallpapers, still images and video do not require a browser engine. Compatible HTML/WebGL packages use WebView2 only when needed.
+
+**Pre-release:** this is an early public preview, not a fully compatible or production-certified replacement for LivelyWallpaper. See [compatibility](COMPATIBILITY.md), [benchmarks](BENCHMARK.md) and [validation](AFTER-ACTION.md) for measured results and current limitations.
+## Install and play
+
+1. Exit any older Smiley host first. Run the standalone **SmileySetup.exe** or extract all of Smiley-win64.zip and run the setup inside it. The unsigned per-user installer puts the app under `%LOCALAPPDATA%\Programs\Smiley\0.4.0-rc.2` and updates the existing **Smiley** Start shortcut. Portable and installed copies share the same user data by default. For portable use, run **Smiley.exe** in the extracted folder. Keep the other files beside it.
+2. Open **Smiley** from Start. With no existing Smiley data folder, Setup or first GUI launch checks for a Stillwater library, stages a copy, verifies each package and commits the copy only if the destination is still absent. Both versions use their own data. An existing Smiley folder is always retained. Close the older host before playing here so only one engine receives input.
+3. To add content, use **Import Lively library**, **Add folder** or **Add file**. You can also drop files onto the library. Review the preview, then choose **Copy to library**. Import keeps source files in place and launches nothing. Use **Diagnostics** for the latest report.
+4. Select a card and display, then choose **Apply wallpaper**. Check the full path, arguments and fingerprint before trusting a web or native package. Native programs run with your user permissions. Only approve sources you trust. Files are checked again on launch.
+5. Select **Customize** for a wallpaper that exposes controls. Changes save automatically for that package. Active players receive them immediately. Use **Reset to defaults** to apply the packaged defaults. Buttons send one-time actions while playing. Video Brightness and Saturation range from 0 to 200%. Both start at 100%. Video speed and volume depend on what Windows detects after first playback. Reopen Customize to see the detected capabilities.
+6. Closing the library leaves playback running. Double-click the tray smiley to reopen the library. Right-click the tray smiley for **Open Smiley**, **Pause** or **Resume**, and **Exit**. Exit uses the same prompt as SHUTDOWN. **SHUTDOWN** opens a confirmation with Cancel focused. Confirming closes the library, host and managed player. Windows stays running. **Resume** can restart the saved selection when the host is offline.
+
+## Find and organize
+
+Use **Ctrl+F** to search display names, **Esc** to clear, and **Enter** from search to focus the grid. **All** and **Favorites** combine with search. The yellow star toggles a favorite. Arrow keys, Page Up, Page Down, Home and End navigate tiles. In the grid **Space** toggles the star, **F2** renames, **Enter** applies and **Delete** asks before removal. Double-clicking a tile applies it.
+
+The library scrolls smoothly with the mouse wheel and supports smaller wheel deltas. Drag the scrollbar from any point on its thumb. Windows reduced motion disables the glide.
+
+Names and favorites are stored together in a separate `tag-<package ID>.json` file. **Original name** clears the override. The trust prompt always identifies the original package. Replacing an import with a different package digest gives it a different identity.
+
+The logo greets you while the library is already interactive. Press a key or click to skip. The XD reaction follows confirmed playback. Windows reduced-motion settings suppress boot motion and the hop.
+
+## Remove a wallpaper
+
+Select the card and choose **Delete…** above Pause and Resume. Check the title, type and short ID in the confirmation. **No** is the default and cancels the operation.
+
+**Yes** permanently removes the Smiley import, its copied custom settings, Smiley overrides, detected video capabilities, browser profile, display name, favorite and trust entry. Original Lively files and source packages are left in place. Reimporting creates a fresh entry and can copy the source's own settings again.
+
+Removing a playing or paused wallpaper first stops its player. The host stays available in the tray. Choose **Apply wallpaper** to start another card. Removing a different wallpaper keeps the current player. If Windows holds files open, close the application using them and retry. When upgrading from a prior version, exit the older tray host before using the new library.
+
+## Settings
+
+- Select one display. A changed display or wallpaper restarts the player.
+- Choose pause, keep playing or stop when other windows cover the desktop. Pause hides the player. Stop releases it and starts a new instance on resume. Use stop for applications that keep rendering while hidden.
+- Fullscreen overrides use a borderless foreground window that fills the selected display. Lock, sleep, display-off and manual pause still take priority.
+- Choose desktop movement plus supported left-clicks, movement only or disabled. **Limit pointer updates** increases the minimum interval between forwarded movements from 8 to 33 ms.
+- **Launch at login** adds a per-user Startup shortcut for the host. **Desktop shortcut** opens the library. Both are optional and prompt before a change.
+
+## Data and rollback
+
+Smiley saves its own copies, app preferences, per-package overrides, trust list and web profiles in `%LOCALAPPDATA%\Smiley`. For rollback, disable any optional shortcuts you enabled, exit Smiley and reopen the older manager. The original Stillwater library and Lively installation remain available. For manual removal, delete only the Smiley Start shortcut and installed program folder after exit. Keep the separate data folder to retain your library.
+
+## Runtime and diagnosis
+
+| Component | Role |
+|---|---|
+| Smiley.exe | Win32 library, previews, Customize and Settings |
+| smiley-host.exe | Tray, Explorer attachment, player lifetime, coverage, power and input |
+| smileyctl.exe | Commands and diagnostics. Run without arguments for help |
+| smiley-image.exe | GDI+ still image player |
+| smiley-video.exe | Windows Media Foundation video player |
+| smiley-web.exe and WebView2Loader.dll | Local HTML and WebGL only. Requires an installed Edge WebView2 Runtime |
+
+Use `smileyctl list`, `smileyctl status` and `smileyctl desktop` for IDs, host state and Explorer order. Use `smileyctl props ID`, `set ID KEY JSON`, `press ID KEY` and `reset ID` for property inspection and changes. The CLI writes to the same data as the GUI. With the host stopped, removing a fingerprint from the trusted array in settings.json revokes its approval.
+
+Read [Compatibility and inventory](COMPATIBILITY.md) and [Validation](AFTER-ACTION.md) for tested behavior and limits.
+
+## Build from source
+
+The tested configuration was Rust 1.100.1 x86_64-pc-windows-gnu, with the GNU compiler distributed in Rust and the 64-bit assembler, dlltool and windres from w64devkit 2.12.1. Run in PowerShell 7 on x64 Windows. On this machine the local toolchain is already available under .tools and Build.ps1 loads dev.ps1. For a clean checkout with rustup and 7-Zip installed, use the following in the workspace. These commands change PATH only in the current shell.
+
+```powershell
+rustup toolchain install 1.100.1-x86_64-pc-windows-gnu --profile minimal --component rustfmt,clippy
+$env:RUSTUP_TOOLCHAIN='1.100.1-x86_64-pc-windows-gnu'
+New-Item -Type Directory -Force .tools | Out-Null
+curl.exe -fLsS https://github.com/skeeto/w64devkit/releases/download/v2.12.1/w64devkit-x64-2.12.1.7z.exe -o .tools\kit.7z.exe
+if ((Get-FileHash .tools\kit.7z.exe).Hash -ne '4b83a2d99084cd47a63d7845cfcf6cb21423a2b941ef59f7b17d152d82e3333a'){ throw 'Checksum mismatch' }
+& 'C:\Program Files\7-Zip\7z.exe' e .tools\kit.7z.exe '-o.tools\bin' w64devkit/bin/as.exe w64devkit/bin/dlltool.exe w64devkit/bin/windres.exe
+$sysroot=rustc --print sysroot
+$env:Path="$PWD\.tools\bin;$sysroot\lib\rustlib\x86_64-pc-windows-gnu\bin\self-contained;$env:Path"
+cargo fetch --locked
+.\Build.ps1 -Offline
+```
+
+Build outputs are under `dist\0.4.0-rc.2`. Integration scripts need local fixtures and an interactive Windows desktop. No wallpapers are bundled. Build.ps1 runs formatting, Clippy and release library tests, builds the seven executables and packages the loader, icon, notices, checksums, documentation and source. The release archives omit wallpapers, profiles, traces and toolchain files. The original icon renderer is in assets/icon.rs. Windows resources use assets/Smiley.ico and assets/resources.rs.

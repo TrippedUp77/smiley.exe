@@ -1,0 +1,1347 @@
+#![windows_subsystem = "windows"]
+use anyhow::{Context, Result, ensure};
+use smiley::{art::*, control::*, desktop::*, library::*};
+use std::{
+    cell::RefCell,
+    fs,
+    path::PathBuf,
+    ptr::{null, null_mut},
+    sync::mpsc::{Receiver, channel},
+    thread,
+};
+use windows_sys::{
+    Win32::{
+        Foundation::*,
+        Graphics::{Dwm::*, Gdi::*},
+        System::{Com::*, LibraryLoader::*},
+        UI::{
+            Controls::{Dialogs::*, *},
+            HiDpi::*,
+            Shell::*,
+            WindowsAndMessaging::*,
+        },
+    },
+    core::w,
+};
+#[path = "../grid.rs"]
+mod grid;
+#[path = "../panel.rs"]
+mod panel;
+use grid::*;
+#[path = "../console.rs"]
+mod console;
+use console::*;
+use panel::*;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetFocus, GetKeyState, IsWindowEnabled, SetFocus,
+};
+const MAGENTA: u32 = 0xadffac;
+const SELECTED: u32 = 0x153d19;
+const LIST: usize = 10;
+const DISPLAY: usize = 11;
+const POLICY: usize = 12;
+const REPORT: usize = 13;
+const REMOVE: usize = 32;
+fn sidebar_offset(height: i32) -> i32 {
+    (696 - height).clamp(0, 48)
+}
+const DONE: u32 = WM_APP + 20;
+const LINE: u32 = 0x394e37;
+const BG: u32 = 0x000000;
+const TILE: u32 = 0x0e170f;
+const LAVENDER: u32 = 0x72ff50;
+const WHITE: u32 = 0xe5f8e8;
+const DIM: u32 = 0x9cbba2;
+type Job = Receiver<Result<String>>;
+#[derive(Default)]
+struct Library {
+    dpi: i32,
+    fonts: [HFONT; 4],
+    brush: HBRUSH,
+    entries: Vec<Item>,
+    schemas: std::collections::HashSet<String>,
+    checking: Option<Receiver<Result<Config>>>,
+    grid: Grid,
+    fx: Effects,
+    dialog: u8,
+    selected: usize,
+    screens: Vec<String>,
+    preview: Vec<PathBuf>,
+    rx: Option<Job>,
+    close_pending: bool,
+    exit_pending: bool,
+    committing: bool,
+    removing: Option<usize>,
+    report: bool,
+    panel: Option<Panel>,
+    logo: HICON,
+}
+thread_local! {static UI:RefCell<Library>=RefCell::new(Library::default());}
+fn ui(f: impl FnOnce(&mut Library)) {
+    UI.with(|u| {
+        if let Ok(mut x) = u.try_borrow_mut() {
+            f(&mut x)
+        }
+    })
+}
+fn scale(n: i32, d: i32) -> i32 {
+    (n * d + 48) / 96
+}
+fn child(h: HWND, id: usize) -> HWND {
+    unsafe { GetDlgItem(h, id as _) }
+}
+fn sendto(h: HWND, id: usize, m: u32, a: usize, b: isize) -> isize {
+    unsafe { SendMessageW(child(h, id), m, a, b) }
+}
+fn title(h: HWND, id: usize, t: &str) {
+    unsafe {
+        SetWindowTextW(child(h, id), wide(t).as_ptr());
+    }
+}
+fn show(h: HWND, id: usize, on: bool) {
+    unsafe {
+        ShowWindow(child(h, id), if on { SW_SHOWNA } else { SW_HIDE });
+    }
+}
+fn refresh(h: HWND) {
+    unsafe {
+        InvalidateRect(h, null(), 0);
+    }
+}
+fn ask(h: HWND, s: &str) -> bool {
+    unsafe {
+        MessageBoxW(
+            h,
+            wide(s).as_ptr(),
+            w!("smiley.exe"),
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+        ) == IDYES
+    }
+}
+fn alert(h: HWND, s: &str) {
+    unsafe {
+        MessageBoxW(
+            h,
+            wide(s).as_ptr(),
+            w!("smiley.exe"),
+            MB_OK | MB_ICONINFORMATION,
+        );
+    }
+}
+
+fn shortcut_path(startup: bool) -> PathBuf {
+    let mut path = [0u16; 260];
+    unsafe {
+        SHGetFolderPathW(
+            null_mut(),
+            if startup {
+                CSIDL_STARTUP
+            } else {
+                CSIDL_DESKTOPDIRECTORY
+            } as i32,
+            null_mut(),
+            0,
+            path.as_mut_ptr(),
+        );
+    }
+    PathBuf::from(String::from_utf16_lossy(&path).trim_end_matches('\0')).join(if startup {
+        "Smiley Host.lnk"
+    } else {
+        "Smiley.lnk"
+    })
+}
+fn toggle_shortcut(h: HWND, startup: bool) -> Result<bool> {
+    use windows::{
+        Win32::{
+            System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IPersistFile},
+            UI::Shell::{IShellLinkW, ShellLink},
+        },
+        core::{Interface, PCWSTR},
+    };
+    let path = shortcut_path(startup);
+    ensure!(path.is_absolute(), "Windows user folder unavailable");
+    let location = if startup { "Startup folder" } else { "desktop" };
+    if !ask(
+        h,
+        &format!(
+            "{} the shortcut {} your {location}?",
+            if path.exists() { "Remove" } else { "Create" },
+            if path.exists() { "from" } else { "in" }
+        ),
+    ) {
+        return Ok(false);
+    }
+    if path.exists() {
+        unsafe {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            let saved: IPersistFile = link.cast()?;
+            saved.Load(
+                PCWSTR(wide(&path.to_string_lossy()).as_ptr()),
+                windows::Win32::System::Com::STGM_READ,
+            )?;
+            let mut icon = [0; 1024];
+            let mut index = 0;
+            link.GetIconLocation(&mut icon, &mut index)?;
+            let icon = String::from_utf16_lossy(&icon);
+            let expected = if startup {
+                "smiley-host.exe"
+            } else {
+                "Smiley.exe"
+            };
+            ensure!(
+                PathBuf::from(icon.trim_end_matches('\0'))
+                    .file_name()
+                    .is_some_and(|f| f.eq_ignore_ascii_case(expected)),
+                "Shortcut is not owned by Smiley. No changes made."
+            );
+        }
+        fs::remove_file(path)?;
+    } else {
+        unsafe {
+            let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+            let exe =
+                wide(&binary(if startup { "smiley-host" } else { "Smiley" }).to_string_lossy());
+            link.SetPath(PCWSTR(exe.as_ptr()))?;
+            link.SetIconLocation(PCWSTR(exe.as_ptr()), 0)?;
+            let save: IPersistFile = link.cast()?;
+            save.Save(PCWSTR(wide(&path.to_string_lossy()).as_ptr()), true)?;
+        }
+    }
+    Ok(true)
+}
+#[path = "../skin.rs"]
+mod skin;
+use skin::*;
+fn fill(dc: HDC, r: RECT, c: u32) {
+    unsafe {
+        let b = CreateSolidBrush(c);
+        FillRect(dc, &r, b);
+        DeleteObject(b);
+    }
+}
+fn rect_xy(x: i32, y: i32, w: i32, h: i32) -> RECT {
+    RECT {
+        left: x,
+        top: y,
+        right: x + w,
+        bottom: y + h,
+    }
+}
+fn text(dc: HDC, f: HFONT, mut r: RECT, s: &str, c: u32, center: bool) {
+    unsafe {
+        let old = SelectObject(dc, f);
+        SetBkMode(dc, TRANSPARENT as _);
+        SetTextColor(dc, c);
+        DrawTextW(
+            dc,
+            wide(s).as_ptr().cast_mut(),
+            -1,
+            &mut r,
+            DT_VCENTER
+                | DT_SINGLELINE
+                | DT_END_ELLIPSIS
+                | DT_NOPREFIX
+                | if center { DT_CENTER } else { DT_LEFT },
+        );
+        SelectObject(dc, old);
+    }
+}
+fn choose(h: HWND, dir: bool) -> Option<PathBuf> {
+    unsafe {
+        let mut path = [0u16; 32768];
+        if dir {
+            let b = BROWSEINFOW {
+                hwndOwner: h,
+                lpszTitle: w!("Choose a Lively Library, wallpapers or package folder"),
+                ulFlags: BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE,
+                ..Default::default()
+            };
+            let id = SHBrowseForFolderW(&b);
+            if id.is_null() {
+                return None;
+            }
+            let ok = SHGetPathFromIDListW(id, path.as_mut_ptr());
+            CoTaskMemFree(id as _);
+            if ok == 0 {
+                return None;
+            }
+        } else {
+            let mut b = OPENFILENAMEW {
+                lStructSize: size_of::<OPENFILENAMEW>() as _,
+                hwndOwner: h,
+                lpstrFile: path.as_mut_ptr(),
+                nMaxFile: path.len() as _,
+                lpstrFilter: w!(
+                    "Wallpapers\0*.zip;*.png;*.jpg;*.jpeg;*.bmp;*.gif;*.mp4;*.wmv;*.mov;*.m4v;*.webm;*.mkv\0\0"
+                ),
+                Flags: OFN_FILEMUSTEXIST | OFN_NOCHANGEDIR,
+                ..Default::default()
+            };
+            if GetOpenFileNameW(&mut b) == 0 {
+                return None;
+            }
+        }
+        Some(String::from_utf16_lossy(&path[..path.iter().position(|c| *c == 0)?]).into())
+    }
+}
+impl Library {
+    fn fonts(&mut self, h: HWND) {
+        unsafe {
+            self.dpi = GetDpiForWindow(h) as i32;
+            for (i, (size, weight)) in [(14, 400), (15, 600), (28, 600), (12, 600)]
+                .iter()
+                .enumerate()
+            {
+                let f = CreateFontW(
+                    -scale(*size, self.dpi),
+                    0,
+                    0,
+                    0,
+                    *weight,
+                    0,
+                    0,
+                    0,
+                    DEFAULT_CHARSET as _,
+                    0,
+                    0,
+                    CLEARTYPE_QUALITY as _,
+                    0,
+                    if i == 3 || i == 2 {
+                        w!("Consolas")
+                    } else {
+                        w!("Tahoma")
+                    },
+                );
+                let old = std::mem::replace(&mut self.fonts[i], f);
+                if i == 0 {
+                    for id in [REPORT, DISPLAY, POLICY, SEARCH, FIELD] {
+                        sendto(h, id, WM_SETFONT, f as _, 1);
+                    }
+                }
+                if !old.is_null() {
+                    DeleteObject(old);
+                }
+            }
+            sendto(
+                h,
+                LIST,
+                LB_SETITEMHEIGHT,
+                0,
+                scale(84, self.dpi).min(255) as _,
+            );
+        }
+    }
+    fn setup(&mut self, h: HWND) {
+        unsafe {
+            self.brush = CreateSolidBrush(BG);
+            self.logo = LoadImageW(
+                GetModuleHandleW(null()),
+                101usize as _,
+                IMAGE_ICON,
+                256,
+                256,
+                LR_SHARED,
+            );
+            InitCommonControlsEx(&INITCOMMONCONTROLSEX {
+                dwSize: size_of::<INITCOMMONCONTROLSEX>() as _,
+                dwICC: ICC_BAR_CLASSES,
+            });
+            for (id, label) in [
+                (20, "Add file"),
+                (21, "Import Lively library"),
+                (22, "Add folder"),
+                (23, "Apply wallpaper"),
+                (24, "Pause"),
+                (25, "Resume"),
+                (26, "Diagnostics"),
+                (27, "SHUTDOWN"),
+                (28, "Settings"),
+                (31, "Customize"),
+                (REMOVE, "Delete…"),
+                (SEARCH, ""),
+                (CLEAR, "Clear"),
+                (ALL, "All"),
+                (STARS, "★ Favorites"),
+                (STAR, "☆ Favorite"),
+                (RENAME, "Rename…"),
+                (FIELD, ""),
+                (CANCEL, "Cancel"),
+                (OK, "Save"),
+                (RESET_NAME, "Original name"),
+                (45, ""),
+                (BACK, "Back to library"),
+                (RESET, "Reset to defaults"),
+                (PREV, "Previous"),
+                (NEXT, "Next"),
+                (29, "Copy to library"),
+                (30, "Back to library"),
+                (LIST, ""),
+                (DISPLAY, ""),
+                (POLICY, ""),
+                (REPORT, ""),
+            ] {
+                let (class, style) = match id {
+                    SEARCH | FIELD => (w!("EDIT"), ES_AUTOHSCROLL | WS_BORDER as i32),
+                    LIST => (
+                        w!("LISTBOX"),
+                        LBS_OWNERDRAWFIXED | LBS_HASSTRINGS | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT,
+                    ),
+                    DISPLAY | POLICY => (w!("COMBOBOX"), CBS_DROPDOWNLIST | WS_VSCROLL as i32),
+                    REPORT => (
+                        w!("EDIT"),
+                        ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL | WS_VSCROLL as i32,
+                    ),
+                    _ => (w!("BUTTON"), BS_OWNERDRAW),
+                };
+                CreateWindowExW(
+                    0,
+                    class,
+                    wide(label).as_ptr(),
+                    WS_TABSTOP | WS_CHILD | style as u32,
+                    0,
+                    0,
+                    1,
+                    1,
+                    h,
+                    id as _,
+                    GetModuleHandleW(null()),
+                    null(),
+                );
+            }
+            for id in 10..=47 {
+                let ctl = child(h, id);
+                if !ctl.is_null() {
+                    skin(ctl);
+                }
+            }
+            let ch = scale(26, GetDpiForWindow(h) as i32);
+            for id in [DISPLAY, POLICY] {
+                sendto(h, id, CB_SETITEMHEIGHT, usize::MAX, ch as _);
+            }
+            self.fonts(h);
+            sendto(
+                h,
+                SEARCH,
+                0x1501,
+                1,
+                wide("Search wallpapers    Ctrl+F").as_ptr() as _,
+            );
+            for id in [SEARCH, FIELD] {
+                sendto(h, id, EM_SETLIMITTEXT, 160, 0);
+            }
+            for id in [SEARCH, FIELD] {
+                sendto(
+                    h,
+                    id,
+                    EM_SETMARGINS,
+                    (EC_LEFTMARGIN | EC_RIGHTMARGIN) as _,
+                    scale(6, self.dpi) as isize * 65537,
+                );
+            }
+            self.fx.init();
+            for t in [
+                "Pause when covered",
+                "Always play while awake",
+                "Stop player when covered",
+            ] {
+                sendto(h, POLICY, CB_ADDSTRING, 0, wide(t).as_ptr() as _);
+            }
+            let c = Config::load();
+            sendto(
+                h,
+                POLICY,
+                CB_SETCURSEL,
+                if c.always {
+                    1
+                } else if c.stop {
+                    2
+                } else {
+                    0
+                },
+                0,
+            );
+            self.displays(h);
+            self.populate(h);
+            self.mode(h, false);
+            DragAcceptFiles(h, 1);
+        }
+    }
+    fn displays(&mut self, h: HWND) {
+        sendto(h, DISPLAY, CB_RESETCONTENT, 0, 0);
+        self.screens.clear();
+        let c = Config::load();
+        let mut sel = 0;
+        for (name, r, _) in monitors() {
+            if name == c.screen {
+                sel = self.screens.len()
+            }
+            let t = format!(
+                "{}   •   {} × {}",
+                name.trim_start_matches(r"\\.\"),
+                r.right - r.left,
+                r.bottom - r.top
+            );
+            sendto(h, DISPLAY, CB_ADDSTRING, 0, wide(&t).as_ptr() as _);
+            self.screens.push(name);
+        }
+        sendto(h, DISPLAY, CB_SETCURSEL, sel, 0);
+    }
+    fn mode(&mut self, h: HWND, report: bool) {
+        self.stop_scroll(h);
+        self.report = report;
+        for id in [
+            LIST, DISPLAY, POLICY, 20, 21, 22, 23, 24, 25, 26, 27, 28, 31, REMOVE, SEARCH, CLEAR,
+            ALL, STARS, STAR, RENAME,
+        ] {
+            show(h, id, !report);
+        }
+        show(h, LIST, !report && !self.grid.shown.is_empty());
+        show(h, 45, !report && !self.grid.shown.is_empty());
+        self.available(h);
+        show(h, REPORT, report);
+        show(
+            h,
+            29,
+            report && self.rx.is_none() && !self.preview.is_empty(),
+        );
+        show(h, 30, report && self.rx.is_none());
+        refresh(h);
+    }
+    fn available(&self, h: HWND) {
+        unsafe {
+            let item = self.entries.get(self.selected);
+            EnableWindow(
+                child(h, 31),
+                item.is_some_and(|v| {
+                    v.backend() == "Video" || (v.backend() == "Web" && self.schemas.contains(&v.id))
+                }) as _,
+            );
+            EnableWindow(
+                child(h, 23),
+                item.is_some_and(|v| v.backend() != "Archive") as _,
+            );
+            EnableWindow(child(h, REMOVE), (item.is_some() && self.rx.is_none()) as _);
+            for id in [STAR, RENAME] {
+                EnableWindow(child(h, id), item.is_some() as _);
+            }
+            title(
+                h,
+                STAR,
+                if self
+                    .grid
+                    .tags
+                    .get(self.selected)
+                    .is_some_and(|t| t.favorite)
+                {
+                    "★ Unfavorite"
+                } else {
+                    "☆ Favorite"
+                },
+            );
+            EnableWindow(child(h, CLEAR), (!self.grid.query.is_empty()) as _);
+            let applied = !self.grid.active.is_empty();
+            EnableWindow(child(h, 24), (applied && !host().is_null()) as _);
+            EnableWindow(child(h, 25), applied as _);
+        }
+    }
+    fn layout(&mut self, h: HWND) {
+        if let Some(ed) = &self.panel {
+            ed.layout(h, self.dpi);
+            refresh(h);
+            return;
+        }
+
+        unsafe {
+            let mut r = RECT::default();
+            GetClientRect(h, &mut r);
+            let s = |v| scale(v, self.dpi.max(96));
+            let w = r.right * 96 / self.dpi.max(96);
+            let height = r.bottom * 96 / self.dpi.max(96);
+            let x = w - 287;
+            let dy = sidebar_offset(height);
+            let mid = w / 2;
+            let cy = height / 2;
+            for (id, l, t, a, b) in [
+                (20, w - 419, 23, 100, 32),
+                (21, w - 311, 23, 173, 32),
+                (22, w - 130, 23, 112, 32),
+                (ALL, 18, 93, 58, 32),
+                (STARS, 82, 93, 110, 32),
+                (SEARCH, 312, 96, x - 406, 27),
+                (CLEAR, x - 88, 93, 68, 32),
+                (LIST, 18, 138, x - 54, height - 206),
+                (45, x - 32, 138, 10, height - 206),
+                (DISPLAY, x, 343 - dy, 269, 188),
+                (POLICY, x, 401 - dy, 269, 200),
+                (23, x, 444 - dy, 269, 38),
+                (31, x, 490 - dy, 131, 33),
+                (STAR, x + 138, 490 - dy, 131, 33),
+                (RENAME, x, 530 - dy, 131, 33),
+                (REMOVE, x + 138, 530 - dy, 131, 33),
+                (24, x, 579 - dy, 131, 30),
+                (25, x + 138, 579 - dy, 131, 30),
+                (26, 18, height - 48, 110, 32),
+                (27, w - 147, height - 48, 129, 32),
+                (28, w - 259, height - 48, 104, 32),
+                (REPORT, 20, 90, w - 40, height - 165),
+                (29, w - 202, height - 53, 180, 34),
+                (30, 20, height - 53, 152, 34),
+                (FIELD, mid - 212, cy - 6, 424, 30),
+                (RESET_NAME, mid - 212, cy + 50, 138, 34),
+                (CANCEL, mid + 6, cy + 50, 98, 34),
+                (OK, mid + 112, cy + 50, 100, 34),
+            ] {
+                MoveWindow(child(h, id), s(l), s(t), s(a), s(b), 1);
+            }
+            self.reveal(h);
+            refresh(h)
+        }
+    }
+    fn draw(&mut self, d: &DRAWITEMSTRUCT) {
+        if d.CtlID == 45 {
+            self.grid.bar(d)
+        } else if d.CtlID != LIST as u32 {
+            button(d, self.fonts[1], self.dpi)
+        }
+    }
+    fn start(&mut self, h: HWND, paths: Vec<PathBuf>, commit: bool) {
+        if self.dialog != 0
+            || self.checking.is_some()
+            || self.panel.is_some()
+            || self.rx.is_some()
+            || paths.is_empty()
+        {
+            return;
+        }
+        self.preview = paths.clone();
+        self.committing = commit;
+        let (tx, rx) = channel();
+        self.rx = Some(rx);
+        self.mode(h, true);
+        title(
+            h,
+            REPORT,
+            if commit {
+                "Copying files…"
+            } else {
+                "Checking files and saved settings…"
+            },
+        );
+        let hwnd = h as usize;
+        thread::spawn(move || {
+            let mut s = String::new();
+            for p in paths {
+                s += &format!(
+                    "{}\n{}\n\n",
+                    p.display(),
+                    import(&p, commit).unwrap_or_else(|e| format!("Skipped | {e:#}"))
+                );
+            }
+            if commit {
+                let _ = save("migration.txt", s.as_bytes());
+            }
+            let _ = tx.send(Ok(s));
+            unsafe {
+                PostMessageW(hwnd as _, DONE, 0, 0);
+            }
+        });
+    }
+    fn remove(&mut self, h: HWND) -> Result<()> {
+        if self.report || self.rx.is_some() || self.panel.is_some() {
+            return Ok(());
+        }
+        let Some(item) = self.entries.get(self.selected) else {
+            return Ok(());
+        };
+        ensure!(
+            self.grid
+                .shown
+                .get(sendto(h, LIST, LB_GETCURSEL, 0, 0) as usize)
+                == Some(&self.selected),
+            "Select the wallpaper again."
+        );
+        let id = item.id.clone();
+        let action = if Config::load().selected == id {
+            "Playback will stop. No other wallpaper will start automatically.\n\n"
+        } else {
+            ""
+        };
+        let question = format!(
+            "Remove “{}” from smiley.exe?\n\n{action}This permanently deletes smiley.exe’s imported copy and its saved settings. Your source files and Lively library will stay untouched.\n\n{}  •  {}",
+            self.name(self.selected),
+            item.backend(),
+            &id[..12]
+        );
+        if !ask(h, &question) {
+            return Ok(());
+        }
+        // Drop any cached images before changing the library.
+        self.grid.cache.clear();
+        let (tx, rx) = channel();
+        self.rx = Some(rx);
+        self.removing = self.grid.shown.iter().position(|&i| i == self.selected);
+        self.mode(h, true);
+        title(h, REPORT, "Removing wallpaper…");
+        let hwnd = h as usize;
+        thread::spawn(move || {
+            let _ = tx.send(remove_import(&id).map(|_| String::new()));
+            unsafe {
+                PostMessageW(hwnd as _, DONE, 0, 0);
+            }
+        });
+        Ok(())
+    }
+    fn done(&mut self, h: HWND) -> Result<()> {
+        let result = self.rx.take().context("Missing library operation")?.recv();
+        if self.removing.is_some() {
+            self.populate(h);
+            self.removing = None;
+            self.mode(h, false);
+            refresh(child(h, LIST));
+            refresh(child(h, 45));
+            unsafe {
+                windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(child(
+                    h,
+                    if self.entries.is_empty() { 20 } else { LIST },
+                ));
+                SetTimer(h, 1, 500, None);
+            }
+            result??;
+            return Ok(());
+        }
+        let report = result??;
+        if self.committing {
+            self.preview.clear();
+            self.populate(h);
+        } else if !report.contains("Ready |") {
+            self.preview.clear()
+        }
+        let intro = if self.committing {
+            "Copy complete. Originals untouched."
+        } else {
+            "Review before copying. Imported apps and web pages require separate trust."
+        };
+        title(
+            h,
+            REPORT,
+            &format!("{intro}\r\n\r\n{}", report.replace('\n', "\r\n")),
+        );
+        self.mode(h, true);
+        Ok(())
+    }
+    fn apply(&mut self, h: HWND) -> Result<()> {
+        let item = self
+            .entries
+            .get(self.selected)
+            .context("Choose or import a wallpaper first")?;
+        let mut c = Config::load();
+        if item.requires_trust() && !c.trusted.contains(&item.id) {
+            let question = format!(
+                "Trust this exact {} package and its arguments?\n\n{}\n{}\n{}\n\nSHA-256  {}\n\nApplications run with your user permissions. Web pages can access the network. Only continue if you trust the source.",
+                item.backend(),
+                item.info.title,
+                item.entry.display(),
+                item.info.arguments.as_deref().unwrap_or(""),
+                item.id
+            );
+            if !ask(h, &question) {
+                return Ok(());
+            }
+            c.trusted.push(item.id.clone());
+        }
+        let item = item.clone();
+        c.selected = item.id.clone();
+        c.screen = self
+            .screens
+            .get(sendto(h, DISPLAY, CB_GETCURSEL, 0, 0) as usize)
+            .context("Choose a display")?
+            .clone();
+        let mode = sendto(h, POLICY, CB_GETCURSEL, 0, 0);
+        c.always = mode == 1;
+        c.stop = mode == 2;
+        let (tx, rx) = channel();
+        self.checking = Some(rx);
+        self.fx.request = 0;
+        let hwnd = h as usize;
+
+        thread::spawn(move || {
+            let r = item.authorized(&c).map(|()| c);
+            let _ = tx.send(r);
+            unsafe {
+                PostMessageW(hwnd as _, WM_APP + 80, 0, 0);
+            }
+        });
+        Ok(())
+    }
+    fn command(&mut self, h: HWND, id: usize) -> Result<()> {
+        if self.rx.is_some()
+            || self.checking.is_some() && !matches!(id, LIST | SEARCH | CLEAR | ALL | STARS)
+            || self.dialog != 0 && !matches!(id, CANCEL | OK | RESET_NAME)
+        {
+            return Ok(());
+        }
+        match id {
+            LIST => self.pick(h, sendto(h, LIST, LB_GETCURSEL, 0, 0) as usize),
+            SEARCH | CLEAR | ALL | STARS => {
+                if id == CLEAR {
+                    title(h, SEARCH, "");
+                    unsafe {
+                        SetFocus(child(h, SEARCH));
+                    }
+                }
+                if id == ALL || id == STARS {
+                    self.grid.only = id == STARS;
+                }
+                self.grid.query = value(h, SEARCH);
+                self.filter(h);
+                return Ok(());
+            }
+            STAR => self.edit_tag(h, None)?,
+            RENAME | 27 | CANCEL | RESET_NAME | OK => return self.dialog_action(h, id),
+            20 | 22 => {
+                if let Some(p) = choose(h, id == 22) {
+                    self.start(h, vec![p], false)
+                }
+            }
+            21 => {
+                let mut paths = detect();
+                if paths.is_empty() {
+                    paths.extend(choose(h, true));
+                }
+                self.start(h, paths, false);
+            }
+            23 => self.apply(h)?,
+            REMOVE => self.remove(h)?,
+            24 => send(PAUSE)?,
+            25 => send(RESUME)?,
+            26 => {
+                self.preview.clear();
+                self.mode(h, true);
+                title(
+                    h,
+                    REPORT,
+                    &format!(
+                          "{}\n\n{}\nData folder   {}\n{}\nLast import\n{}",
+                        fs::read_to_string(home().join("status.txt")).unwrap_or_default(),
+                        describe(),
+                        home().display(),
+                          fs::read_to_string(home().join("video-error.txt"))
+                              .map(|error| format!("\nLast recorded video error (may be from an earlier session)\n{error}\n"))
+                              .unwrap_or_default(),
+                        fs::read_to_string(home().join("migration.txt")).unwrap_or_default()
+                    )
+                    .replace('\n', "\r\n"),
+                );
+            }
+            28 | 31 => {
+                let mut editor = Panel::new(
+                    if id == 31 {
+                        Some(
+                            self.entries
+                                .get(self.selected)
+                                .context("Select a wallpaper")?,
+                        )
+                    } else {
+                        None
+                    },
+                    &self.screens,
+                )?;
+                self.mode(h, true);
+                show(h, REPORT, false);
+                show(h, 30, false);
+                if id == 31 {
+                    editor.heading = self.name(self.selected).to_owned();
+                }
+                self.panel = Some(editor);
+                self.panel
+                    .as_ref()
+                    .unwrap()
+                    .mount(h, self.fonts[0], self.dpi);
+            }
+            BACK => {
+                Panel::clear(h);
+                self.panel = None;
+                self.displays(h);
+                let c = Config::load();
+                sendto(
+                    h,
+                    POLICY,
+                    CB_SETCURSEL,
+                    if c.always {
+                        1
+                    } else if c.stop {
+                        2
+                    } else {
+                        0
+                    },
+                    0,
+                );
+                self.mode(h, false);
+                self.layout(h);
+            }
+            RESET | PREV | NEXT => {
+                if let Some(editor) = &mut self.panel {
+                    editor.navigate(id)?;
+                    editor.mount(h, self.fonts[0], self.dpi);
+                }
+            }
+            200..=206 => {
+                if let Some(editor) = &mut self.panel {
+                    editor.change(h, id, &self.screens)?;
+                }
+            }
+            29 => self.start(h, self.preview.clone(), true),
+            30 => {
+                self.preview.clear();
+                self.mode(h, false);
+            }
+            _ => {}
+        }
+        self.available(h);
+        refresh(h);
+        unsafe {
+            SetTimer(h, 1, 1300, None);
+        }
+        Ok(())
+    }
+}
+unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
+    unsafe {
+        match m {
+            WM_GETMINMAXINFO => {
+                let d = GetDpiForWindow(h) as i32;
+                (*(b as *mut MINMAXINFO)).ptMinTrackSize = POINT {
+                    x: scale(870, d),
+                    y: scale(704, d),
+                };
+                0
+            }
+            WM_MEASUREITEM => {
+                (*(b as *mut MEASUREITEMSTRUCT)).itemHeight =
+                    scale(84, GetDpiForWindow(h) as i32).min(255) as u32;
+                1
+            }
+            x if x == WM_APP + 80 => {
+                ui(|u| {
+                    let result = (|| -> Result<()> {
+                        let c = u
+                            .checking
+                            .take()
+                            .context("Verification cancelled")?
+                            .recv()??;
+                        let changed = c.selected != u.grid.active
+                            || host().is_null()
+                            || !u.grid.status.starts_with("Playing");
+                        c.save()?;
+                        let token = (std::time::UNIX_EPOCH.elapsed()?.as_nanos() as isize) | 1;
+                        apply_confirmed(if changed { token } else { 0 })?;
+                        u.fx.request = token;
+                        u.grid.active = c.selected;
+                        u.grid.status = "Starting…".into();
+                        Ok(())
+                    })();
+                    if let Err(e) = result {
+                        u.read_status(h);
+                        alert(h, &format!("{e:#}"))
+                    }
+                    if std::mem::take(&mut u.exit_pending) {
+                        PostMessageW(h, CONFIRM_EXIT, 0, 0);
+                    }
+                    u.available(h);
+                    refresh(h);
+                    refresh(child(h, LIST));
+                    SetTimer(h, 1, 1300, None);
+                });
+                0
+            }
+            CONFIRM_EXIT => {
+                ui(|u| {
+                    if u.dialog >= 2 {
+                        return;
+                    }
+                    if u.rx.is_some() || u.checking.is_some() {
+                        u.exit_pending = true;
+                        return;
+                    }
+                    if u.dialog == 1 {
+                        let _ = u.command(h, CANCEL);
+                    }
+                    if u.panel.is_some() {
+                        let _ = u.command(h, BACK);
+                    }
+                    if u.report {
+                        let _ = u.command(h, 30);
+                    }
+                    let _ = u.command(h, 27);
+                });
+                0
+            }
+            REFRESH_STATUS => {
+                ui(|u| {
+                    u.read_status(h);
+                    u.available(h);
+                });
+                0
+            }
+            APPLIED => {
+                ui(|u| {
+                    if b != 0 && b == u.fx.request {
+                        u.fx.request = 0;
+                        u.read_status(h);
+                        if !u.report && u.dialog == 0 && u.grid.status.starts_with("Playing") {
+                            u.effect(h, 2)
+                        }
+                    }
+                });
+                0
+            }
+            WM_SHOWWINDOW if a == 0 => {
+                ui(|u| {
+                    u.stop_scroll(h);
+                    u.stop_fx(h);
+                    if u.dialog == 3 {
+                        u.exit(h)
+                    }
+                });
+                DefWindowProcW(h, m, a, b)
+            }
+            WM_SIZE if a == SIZE_MINIMIZED as usize => {
+                ui(|u| {
+                    u.stop_scroll(h);
+                    u.stop_fx(h);
+                    if u.dialog == 3 {
+                        u.exit(h)
+                    }
+                });
+                0
+            }
+            WM_MOUSEWHEEL => {
+                if IsWindowVisible(child(h, LIST)) != 0 {
+                    SendMessageW(child(h, LIST), m, a, b);
+                }
+                0
+            }
+            WM_SIZE => {
+                ui(|u| u.layout(h));
+                0
+            }
+            WM_DISPLAYCHANGE => {
+                ui(|u| {
+                    u.displays(h);
+                    if u.panel.is_some() {
+                        let _ = u.command(h, BACK);
+                    }
+                });
+                0
+            }
+            WM_DPICHANGED => {
+                let r = *(b as *const RECT);
+                ui(|u| {
+                    u.fonts(h);
+                    if let Some(p) = &u.panel {
+                        p.mount(h, u.fonts[0], u.dpi);
+                    }
+                });
+                SetWindowPos(
+                    h,
+                    null_mut(),
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+                0
+            }
+            WM_CTLCOLORBTN | WM_CTLCOLORLISTBOX | WM_CTLCOLOREDIT | WM_CTLCOLORSTATIC => {
+                SetBkColor(a as _, BG);
+                SetTextColor(a as _, WHITE);
+                UI.with(|u| {
+                    u.try_borrow()
+                        .map_or(GetStockObject(BLACK_BRUSH) as _, |x| x.brush as _)
+                })
+            }
+            WM_ERASEBKGND => 1,
+            WM_DRAWITEM => {
+                ui(|u| u.draw(&*(b as *const DRAWITEMSTRUCT)));
+                1
+            }
+            WM_PAINT => {
+                if UI.with(|u| u.try_borrow().is_err()) {
+                    ValidateRect(h, null());
+                } else {
+                    ui(|u| u.paint(h));
+                }
+                0
+            }
+            WM_TIMER if a == SCROLL_TIMER => {
+                ui(|u| u.scroll_tick(h));
+                0
+            }
+            WM_TIMER if a == 2 => {
+                ui(|u| u.tick(h));
+                0
+            }
+            WM_TIMER => {
+                KillTimer(h, 1);
+                ui(|u| {
+                    u.available(h);
+                    u.read_status(h);
+                });
+                refresh(h);
+                0
+            }
+            WM_HSCROLL if b != 0 => {
+                let id = GetDlgCtrlID(b as _);
+                if (200..=206).contains(&id) {
+                    PostMessageW(h, WM_APP + 19, id as _, 0);
+                }
+                0
+            }
+            WM_COMMAND => {
+                let id = a & 65535;
+                if UI.with(|u| u.try_borrow().is_ok())
+                    && (a >> 16 == 0
+                        || (id == SEARCH && a >> 16 == EN_CHANGE as usize)
+                        || (id == LIST && a >> 16 == LBN_SELCHANGE as usize)
+                        || ((200..=206).contains(&id)
+                            && matches!((a >> 16) as u32, CBN_SELCHANGE | EN_CHANGE)))
+                {
+                    PostMessageW(h, WM_APP + 19, a & 65535, 0);
+                }
+                0
+            }
+            DONE => {
+                ui(|u| {
+                    if let Err(e) = u.done(h) {
+                        alert(h, &format!("{e:#}"))
+                    }
+                    if std::mem::take(&mut u.exit_pending) {
+                        u.close_pending = false;
+                        PostMessageW(h, CONFIRM_EXIT, 0, 0);
+                    } else if std::mem::take(&mut u.close_pending) {
+                        PostMessageW(h, WM_CLOSE, 0, 0);
+                    }
+                });
+                0
+            }
+            x if x == WM_APP + 19 => {
+                ui(|u| {
+                    if let Err(e) = u.command(h, a) {
+                        alert(h, &format!("{e:#}"))
+                    }
+                });
+                0
+            }
+            WM_DROPFILES => {
+                let mut paths = vec![];
+                for i in 0..DragQueryFileW(a as _, u32::MAX, null_mut(), 0) {
+                    let mut b = [0; 32768];
+                    let n = DragQueryFileW(a as _, i, b.as_mut_ptr(), 32768);
+                    paths.push(PathBuf::from(String::from_utf16_lossy(&b[..n as usize])));
+                }
+                DragFinish(a as _);
+                ui(|u| u.start(h, paths, false));
+                0
+            }
+            WM_CLOSE => {
+                let mut close = false;
+                ui(|u| {
+                    close = u.rx.is_none();
+                    if !close {
+                        u.close_pending = true;
+                        title(h, REPORT, "Finishing the current operation before closing…");
+                    }
+                });
+                if close {
+                    DestroyWindow(h);
+                }
+                0
+            }
+            WM_DESTROY => {
+                KillTimer(h, SCROLL_TIMER);
+                KillTimer(h, 2);
+                KillTimer(h, 1);
+                PostQuitMessage(0);
+                0
+            }
+            _ => DefWindowProcW(h, m, a, b),
+        }
+    }
+}
+fn main() -> Result<()> {
+    unsafe {
+        SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        CoInitializeEx(null(), COINIT_APARTMENTTHREADED as _);
+        if let Err(e) = upgrade() {
+            alert(
+                null_mut(),
+                &format!(
+                    "Library migration did not finish.\n{e:#}\nThe original library is unchanged."
+                ),
+            );
+            return Ok(());
+        }
+        let _g = GraphicsToken::start();
+        let class = ui_name();
+        let name = class.as_ptr();
+        let confirm = std::env::args().nth(1).as_deref() == Some("--confirm-exit");
+        let lock = windows_sys::Win32::System::Threading::CreateMutexW(null(), 0, name);
+        ensure!(!lock.is_null(), "Cannot reserve the library window");
+        if GetLastError() == ERROR_ALREADY_EXISTS || !FindWindowW(name, null()).is_null() {
+            for _ in 0..80 {
+                if !FindWindowW(name, null()).is_null() {
+                    show_library(confirm);
+                    break;
+                }
+                thread::sleep(std::time::Duration::from_millis(25));
+            }
+            CloseHandle(lock);
+            return Ok(());
+        }
+        let wc = WNDCLASSW {
+            lpfnWndProc: Some(proc),
+            hIcon: LoadIconW(GetModuleHandleW(null()), 101usize as _),
+            lpszClassName: name,
+            hInstance: GetModuleHandleW(null()),
+            hCursor: LoadCursorW(null_mut(), IDC_ARROW),
+            ..Default::default()
+        };
+        RegisterClassW(&wc);
+        let d = GetDpiForSystem() as i32;
+        let width = scale(1140, d);
+        let height = scale(744, d);
+        let h = CreateWindowExW(
+            0,
+            name,
+            w!("smiley.exe  /  Wallpaper library"),
+            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
+            (GetSystemMetrics(SM_CXSCREEN) - width).max(0) / 2,
+            (GetSystemMetrics(SM_CYSCREEN) - height).max(0) / 2,
+            width,
+            height,
+            null_mut(),
+            null_mut(),
+            wc.hInstance,
+            null(),
+        );
+        ensure!(!h.is_null(), "Cannot open library");
+        SendMessageW(
+            h,
+            WM_SETICON,
+            ICON_SMALL as _,
+            LoadImageW(
+                GetModuleHandleW(null()),
+                101usize as _,
+                IMAGE_ICON,
+                GetSystemMetrics(SM_CXSMICON),
+                GetSystemMetrics(SM_CYSMICON),
+                LR_SHARED,
+            ) as _,
+        );
+        DwmSetWindowAttribute(h, DWMWA_CAPTION_COLOR as _, &BG as *const _ as _, 4);
+        DwmSetWindowAttribute(
+            h,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as _,
+            &1i32 as *const _ as _,
+            4,
+        );
+        ui(|u| {
+            u.setup(h);
+            u.layout(h);
+            u.read_status(h);
+        });
+        ShowWindow(h, SW_SHOWNORMAL);
+        if confirm {
+            PostMessageW(h, CONFIRM_EXIT, 0, 0);
+        } else {
+            ui(|u| u.effect(h, 1));
+        }
+        let mut msg = MSG::default();
+        while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+            if matches!(msg.message, WM_KEYDOWN | WM_LBUTTONDOWN) {
+                let mut used = false;
+                ui(|u| {
+                    if u.fx.kind == 1 {
+                        u.stop_fx(h);
+                        refresh(h);
+                        if msg.wParam == 27 {
+                            used = true;
+                            return;
+                        }
+                    }
+                    if msg.message != WM_KEYDOWN {
+                        return;
+                    }
+                    let key = msg.wParam;
+                    let focus = GetFocus();
+                    let mut cmd = 0;
+                    if u.dialog != 0 {
+                        if key == 27 {
+                            cmd = CANCEL
+                        }
+                        if key == 13 {
+                            cmd = if focus == child(h, OK) || focus == child(h, FIELD) {
+                                OK
+                            } else if focus == child(h, RESET_NAME) {
+                                RESET_NAME
+                            } else {
+                                CANCEL
+                            }
+                        }
+                    } else if u.panel.is_some() {
+                        if key == 27 {
+                            cmd = BACK
+                        }
+                    } else if !u.report {
+                        let ctrl = GetKeyState(17) < 0;
+                        if key == 70 && ctrl {
+                            SetFocus(child(h, SEARCH));
+                            sendto(h, SEARCH, EM_SETSEL, 0, -1);
+                            used = true;
+                        } else if key == 27 && !u.grid.query.is_empty() {
+                            cmd = CLEAR
+                        } else if key == 13 && focus == child(h, SEARCH) {
+                            SetFocus(child(h, LIST));
+                            used = true
+                        } else if key == 113 {
+                            cmd = RENAME
+                        } else if focus == child(h, LIST) {
+                            cmd = match key {
+                                13 => 23,
+                                32 => STAR,
+                                46 => REMOVE,
+                                _ => 0,
+                            };
+                        }
+                    }
+                    if cmd != 0 {
+                        if IsWindowEnabled(child(h, cmd)) != 0 {
+                            PostMessageW(h, WM_APP + 19, cmd, 0);
+                        }
+                        used = true;
+                    }
+                });
+                if used {
+                    continue;
+                }
+            }
+            if IsDialogMessageW(h, &msg) == 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        ui(|u| {
+            u.grid.cache.clear();
+            u.fx.free();
+            DeleteObject(u.brush);
+            for f in u.fonts {
+                DeleteObject(f);
+            }
+        });
+        CloseHandle(lock);
+        CoUninitialize();
+        Ok(())
+    }
+}
