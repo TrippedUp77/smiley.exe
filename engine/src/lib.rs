@@ -3,6 +3,7 @@ pub mod art;
 pub mod catalog;
 pub mod control;
 pub mod desktop;
+pub mod installation;
 pub mod library;
 pub mod player;
 pub mod properties;

@@ -679,7 +679,9 @@ fn run() -> Result<()> {
     }
 }
 fn main() {
-    if let Err(e) = run() {
+    let result = smiley::installation::forward_if_redirected("smiley-host.exe")
+        .and_then(|redirected| if redirected { Ok(()) } else { run() });
+    if let Err(e) = result {
         let _ = save("status.txt", format!("{e:#}").as_bytes());
     }
 }

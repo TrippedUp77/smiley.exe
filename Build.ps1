@@ -14,10 +14,10 @@ $env:CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=build"
 Invoke-BuildStep test --release --locked -p smiley --lib
 Invoke-BuildStep test --release --locked -p smiley-media --bin Smiley
 Invoke-BuildStep build --release --locked --workspace --bins
-$version='0.4.1-rc.2'
+$version='0.4.1-rc.3'
 $dest="$PSScriptRoot\dist\$version"
 $dir=New-Item -ItemType Directory -Path "$dest\Smiley" -Force
-foreach($bin in 'Smiley','SmileySetup','smiley-host','smileyctl','smiley-image','smiley-video','smiley-web'){
+foreach($bin in 'Smiley','SmileySetup','smiley-host','smileyctl','smiley-launcher','smiley-image','smiley-video','smiley-web'){
  Copy-Item -LiteralPath "target\rc\release\$bin.exe" -Destination $dir
 }
 $meta=cargo metadata --format-version 1 --locked --offline --filter-platform x86_64-pc-windows-gnu | ConvertFrom-Json
@@ -40,7 +40,7 @@ foreach($file in 'README.md','COMPATIBILITY.md','AFTER-ACTION.md','CHANGELOG.md'
 }
 Get-ChildItem -LiteralPath $dir -File | Where-Object Extension -In '.dll','.exe' | Get-FileHash | ForEach-Object {"$($_.Hash)  $(Split-Path $_.Path -Leaf)"} | Set-Content "$dir\SHA256SUMS.txt"
 & "$PSScriptRoot\Test-Release.ps1" -Bin $dir.FullName -Version $version
-$allowed=@('Smiley.exe','SmileySetup.exe','smiley-host.exe','smileyctl.exe','smiley-image.exe','smiley-video.exe','smiley-web.exe','WebView2Loader.dll','Smiley.ico','THIRD-PARTY.txt','SHA256SUMS.txt','README.md','COMPATIBILITY.md','AFTER-ACTION.md','CHANGELOG.md','BENCHMARK.md','UI-ROADMAP.md')
+$allowed=@('Smiley.exe','SmileySetup.exe','smiley-host.exe','smileyctl.exe','smiley-launcher.exe','smiley-image.exe','smiley-video.exe','smiley-web.exe','WebView2Loader.dll','Smiley.ico','THIRD-PARTY.txt','SHA256SUMS.txt','README.md','COMPATIBILITY.md','AFTER-ACTION.md','CHANGELOG.md','BENCHMARK.md','UI-ROADMAP.md')
 if(Get-ChildItem $dir -Force|Where-Object Name -notin $allowed){throw "Unexpected portable package contents"}
 $env:SMILEY_BUNDLE_DIR=$dir.FullName
 try {

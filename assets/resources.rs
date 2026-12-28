@@ -34,6 +34,7 @@ fn main() {
             "SmileySetup" => "Per-user installer",
             "smiley-host" => "Wallpaper host",
             "smileyctl" => "Command line",
+            "smiley-launcher" => "Stable shortcut launcher",
             "smiley-video" => "Video player",
             "smiley-web" => "Web wallpaper",
             "smiley-image" => "Image player",
@@ -42,6 +43,10 @@ fn main() {
         let rc = format!(
             r#"
 101 ICON "Smiley.ico"
+STRINGTABLE
+BEGIN
+ 201 "Smiley"
+END
 1 VERSIONINFO
  FILEVERSION {numeric_version}
  PRODUCTVERSION {numeric_version}

@@ -1,5 +1,11 @@
 # Smiley release notes
 
+## 0.4.1-rc.3 (permanent shortcut candidate)
+
+- Permanent, short-lived manager and host launchers resolve a version pointer. Stable paths and stable Windows application identity eliminate re-creating new pins and shortcuts on every update.
+- Migrate recognized legacy Smiley links in standard Start, Desktop, Startup and TaskBar folders while preserving custom arguments, icons, labels and working directories. Unrelated shortcuts and taskbar registry left alone.
+- Existing stable launcher files and link bytes remain unchanged on later updates. Old binaries preserved; explicit --run-this-version rollback opt-out.
+
 ## 0.4.1-rc.2 (silent hourly update candidate)
 
 - One silent metadata check per hour across the installed manager and tray host; a shared timestamp and mutex prevent duplicate requests, including failed checks.

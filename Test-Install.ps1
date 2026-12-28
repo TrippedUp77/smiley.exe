@@ -1,4 +1,4 @@
-param([string]$Package="$PSScriptRoot\dist\0.4.1-rc.2",[string]$Previous="$PSScriptRoot\dist\Smiley")
+param([string]$Package="$PSScriptRoot\dist\0.4.1-rc.3",[string]$Previous="$PSScriptRoot\dist\Smiley")
 $ErrorActionPreference='Stop'
 $ws=New-Object -ComObject WScript.Shell
 $start=Join-Path ([Environment]::GetFolderPath('Programs')) 'Smiley.lnk'
@@ -10,7 +10,8 @@ foreach($mode in 'clean','upgrade'){
  $startup="$root\Install\Startup\Smiley Host.lnk"
  $desktop="$root\Install\Desktop\Smiley.lnk"
  New-Item -ItemType Directory "$root\Install\Startup","$root\Install\Desktop"|Out-Null
- $dir="$root\Install\Programs\Smiley\0.4.1-rc.2"
+ $dir="$root\Install\Programs\Smiley\0.4.1-rc.3"
+ $stable="$root\Install\Programs\Smiley"
  $inputDir=New-Item -ItemType Directory "$root\Setup"
  $standalone="$inputDir\SmileySetup.exe"
  Copy-Item "$Package\SmileySetup.exe" $standalone
@@ -19,7 +20,7 @@ foreach($mode in 'clean','upgrade'){
   if((Get-Item "$Previous\Smiley.exe").VersionInfo.ProductVersion -notlike '0.3.2*'){throw 'Need 0.3.2 for upgrade'}
   New-Item -ItemType Directory "$root\Install\Start Menu",$old|Out-Null
   Copy-Item "$Previous\*" $old
-  $sc=$ws.CreateShortcut($link);$sc.TargetPath="$old\Smiley.exe";$sc.Save()
+  $sc=$ws.CreateShortcut($link);$sc.TargetPath="$old\Smiley.exe";$sc.Description="Because it makes you smile.";$sc.Save()
   $sc=$ws.CreateShortcut($startup);$sc.TargetPath="$old\smiley-host.exe";$sc.IconLocation="$old\smiley-host.exe,0";$sc.Save()
   $sc=$ws.CreateShortcut($desktop);$sc.TargetPath="$old\Smiley.exe";$sc.IconLocation="$old\Smiley.exe,0";$sc.Save()
   $result=& "$old\smileyctl.exe" import "$PSScriptRoot\lab\loop-test\middle.mp4"
@@ -35,7 +36,7 @@ foreach($mode in 'clean','upgrade'){
   if($p.ExitCode){throw "Setup failed $mode $($p.ExitCode)"}
   if($mode -eq 'upgrade'){
    foreach($path in $startup,$desktop){
-    $exe=if($path -eq $startup){"$dir\smiley-host.exe"}else{"$dir\Smiley.exe"}
+    $exe=if($path -eq $startup){"$stable\smiley-host.exe"}else{"$stable\Smiley.exe"}
     $opt=$ws.CreateShortcut($path)
     if($opt.TargetPath -ne $exe -or $opt.IconLocation -notlike "$exe,*"){throw "Old shortcut retained $path"}
    }
@@ -48,7 +49,7 @@ foreach($mode in 'clean','upgrade'){
    }elseif((Get-FileHash $desktop).Hash -ne $custom){throw 'Changed unrelated link'}
   }
   $lnk=$ws.CreateShortcut($link)
-  if($lnk.TargetPath -ne "$dir\Smiley.exe" -or $lnk.IconLocation -notlike "$dir\Smiley.exe,*" -or $lnk.Description -ne 'Because it makes you smile.'){throw 'Bad shortcut'}
+  if($lnk.TargetPath -ne "$stable\Smiley.exe" -or $lnk.IconLocation -notlike "$stable\Smiley.exe,*" -or $lnk.Description -ne 'Because it makes you smile.'){throw 'Bad shortcut'}
   $files=Get-ChildItem "$dir\*.exe","$dir\*.dll"
   if($files.Count -ne 7){throw 'Missing files'}
   foreach($f in $files){if((Get-FileHash $f.FullName).Hash -ne (Get-FileHash "$Package\Smiley\$($f.Name)").Hash){throw 'Incorrect installed binary'}}
@@ -61,7 +62,11 @@ foreach($mode in 'clean','upgrade'){
  }
  if((& "$dir\smileyctl.exe" status) -notmatch '^host=0x0 '){throw 'Lab host busy'}
  if($mode -eq 'upgrade'){
-  $bg=Start-Process ($ws.CreateShortcut($startup).TargetPath) -WindowStyle Hidden -PassThru
+  $launcher=Start-Process ($ws.CreateShortcut($startup).TargetPath) -WindowStyle Hidden -PassThru
+  if(!$launcher.WaitForExit(5000) -or $launcher.ExitCode){throw "Startup launcher failed"}
+  Start-Sleep -Seconds 1
+  $bg=Get-Process smiley-host -ErrorAction SilentlyContinue|Where-Object {$_.Path -eq "$dir\smiley-host.exe"}|Select-Object -First 1
+  if(!$bg){throw "Startup launcher did not start the selected host"}
   try{
    Start-Sleep -Seconds 4
    $s=& "$dir\smileyctl.exe" status
@@ -72,12 +77,16 @@ foreach($mode in 'clean','upgrade'){
    if(!$bg.WaitForExit(5000)){throw 'Host remained open'}
   }
  }
- $p=Start-Process -FilePath $lnk.TargetPath -WindowStyle Normal -PassThru
+ $launcher=Start-Process -FilePath $lnk.TargetPath -WindowStyle Normal -PassThru
+ if(!$launcher.WaitForExit(5000) -or $launcher.ExitCode){throw "Manager launcher failed"}
+ Start-Sleep -Seconds 1
+ $p=Get-Process Smiley -ErrorAction SilentlyContinue|Where-Object {$_.Path -eq "$dir\Smiley.exe"}|Select-Object -First 1
+ if(!$p){throw "Manager launcher did not start the selected version"}
  try{
   Start-Sleep -Seconds 2
   $p.Refresh()
   if($p.Path -ne "$dir\Smiley.exe" -or $p.MainWindowTitle -notlike 'smiley.exe*' -or !$p.Responding){throw 'Installed UI failed'}
-  $second=Start-Process "$dir\Smiley.exe" -WindowStyle Normal -PassThru
+  $second=Start-Process "$stable\Smiley.exe" -WindowStyle Normal -PassThru
   if(!$second.WaitForExit(3500) -or $p.HasExited){throw 'Duplicate launch'}
  }finally{if(!$p.HasExited){[void]$p.CloseMainWindow();[void]$p.WaitForExit(3000)}}
  "$mode repeated setup, link, binaries and single UI verified"

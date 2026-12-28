@@ -22,6 +22,7 @@ fn main() {
     if let Some(root) = std::env::var_os("SMILEY_BUNDLE_DIR") {
         for name in [
             "Smiley.exe",
+            "smiley-launcher.exe",
             "smiley-host.exe",
             "smiley-image.exe",
             "smiley-video.exe",

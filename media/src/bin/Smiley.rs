@@ -32,6 +32,8 @@ use grid::*;
 mod console;
 use console::*;
 use panel::*;
+#[path = "../pin_identity.rs"]
+mod pin_identity;
 #[path = "../updates.rs"]
 mod updates;
 enum UpdateResult {
@@ -214,10 +216,19 @@ fn toggle_shortcut(h: HWND, startup: bool) -> Result<bool> {
     } else {
         unsafe {
             let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
-            let exe =
-                wide(&binary(if startup { "smiley-host" } else { "Smiley" }).to_string_lossy());
+            let exe = wide(
+                &smiley::installation::shortcut_target(if startup {
+                    "smiley-host"
+                } else {
+                    "Smiley"
+                })
+                .to_string_lossy(),
+            );
             link.SetPath(PCWSTR(exe.as_ptr()))?;
             link.SetIconLocation(PCWSTR(exe.as_ptr()), 0)?;
+            if !startup && smiley::installation::stable_manager().is_some() {
+                pin_identity::shortcut_identity(&link)?;
+            }
             let save: IPersistFile = link.cast()?;
             save.Save(PCWSTR(wide(&path.to_string_lossy()).as_ptr()), true)?;
         }
@@ -1354,12 +1365,18 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
     }
 }
 fn main() -> Result<()> {
+    if smiley::installation::forward_if_redirected("Smiley.exe")? {
+        return Ok(());
+    }
     if std::env::args().nth(1).as_deref() == Some("--silent-update-check") {
         if updates::installed() {
             let _ = updates::check_silent();
             updates::notify_manager();
         }
         return Ok(());
+    }
+    if smiley::installation::stable_manager().is_some() {
+        let _ = pin_identity::process_identity();
     }
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -1442,6 +1459,9 @@ fn main() -> Result<()> {
             u.layout(h);
             u.read_status(h);
         });
+        if let Some(launcher) = smiley::installation::stable_manager() {
+            let _ = pin_identity::window_identity(windows::Win32::Foundation::HWND(h), &launcher);
+        }
         ShowWindow(h, SW_SHOWNORMAL);
         if updates::installed() {
             SetTimer(h, UPDATE_TIMER, updates::INTERVAL_MS, None);
