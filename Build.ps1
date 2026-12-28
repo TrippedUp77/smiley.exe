@@ -14,7 +14,7 @@ $env:CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=build"
 Invoke-BuildStep test --release --locked -p smiley --lib
 Invoke-BuildStep test --release --locked -p smiley-media --bin Smiley
 Invoke-BuildStep build --release --locked --workspace --bins
-$version='0.4.1-rc.1'
+$version='0.4.1-rc.2'
 $dest="$PSScriptRoot\dist\$version"
 $dir=New-Item -ItemType Directory -Path "$dest\Smiley" -Force
 foreach($bin in 'Smiley','SmileySetup','smiley-host','smileyctl','smiley-image','smiley-video','smiley-web'){

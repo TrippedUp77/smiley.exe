@@ -1,4 +1,4 @@
-param([string]$Package="$PSScriptRoot\dist\0.4.1-rc.1",[string]$Previous="$PSScriptRoot\dist\Smiley")
+param([string]$Package="$PSScriptRoot\dist\0.4.1-rc.2",[string]$Previous="$PSScriptRoot\dist\Smiley")
 $ErrorActionPreference='Stop'
 $ws=New-Object -ComObject WScript.Shell
 $start=Join-Path ([Environment]::GetFolderPath('Programs')) 'Smiley.lnk'
@@ -10,7 +10,7 @@ foreach($mode in 'clean','upgrade'){
  $startup="$root\Install\Startup\Smiley Host.lnk"
  $desktop="$root\Install\Desktop\Smiley.lnk"
  New-Item -ItemType Directory "$root\Install\Startup","$root\Install\Desktop"|Out-Null
- $dir="$root\Install\Programs\Smiley\0.4.1-rc.1"
+ $dir="$root\Install\Programs\Smiley\0.4.1-rc.2"
  $inputDir=New-Item -ItemType Directory "$root\Setup"
  $standalone="$inputDir\SmileySetup.exe"
  Copy-Item "$Package\SmileySetup.exe" $standalone

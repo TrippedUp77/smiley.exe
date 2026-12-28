@@ -2,14 +2,14 @@
 
 **Because it makes you smile.**
 
-Windows 11 x64 · 0.4.1-rc.1 · Native Rust and Win32
+Windows 11 x64 · 0.4.1-rc.2 · Native Rust and Win32
 
 A lightweight, retro-styled wallpaper engine written in native Rust for Windows 11. The library and host use Win32; native executable wallpapers, still images and video do not require a browser engine. Compatible HTML/WebGL packages use WebView2 only when needed.
 
 **Pre-release:** this is an local release candidate (not yet published), not a fully compatible or production-certified replacement for LivelyWallpaper. See [compatibility](COMPATIBILITY.md), [benchmarks](BENCHMARK.md) and [validation](AFTER-ACTION.md) for measured results and current limitations.
 ## Install and play
 
-1. Exit any older Smiley host first. Run the standalone **SmileySetup.exe** or extract all of Smiley-win64.zip and run the setup inside it. The unsigned per-user installer puts the app under `%LOCALAPPDATA%\Programs\Smiley\0.4.1-rc.1` and updates the existing **Smiley** Start shortcut. Portable and installed copies share the same user data by default. For portable use, run **Smiley.exe** in the extracted folder. Keep the other files beside it.
+1. Exit any older Smiley host first. Run the standalone **SmileySetup.exe** or extract all of Smiley-win64.zip and run the setup inside it. The unsigned per-user installer puts the app under `%LOCALAPPDATA%\Programs\Smiley\0.4.1-rc.2` and updates the existing **Smiley** Start shortcut. Portable and installed copies share the same user data by default. For portable use, run **Smiley.exe** in the extracted folder. Keep the other files beside it.
 2. Open **Smiley** from Start. With no existing Smiley data folder, Setup or first GUI launch checks for a Stillwater library, stages a copy, verifies each package and commits the copy only if the destination is still absent. Both versions use their own data. An existing Smiley folder is always retained. Close the older host before playing here so only one engine receives input.
 3. To add content, use **Import Lively library**, **Add folder** or **Add file**. You can also drop files onto the library. Review the preview, then choose **Copy to library**. Import keeps source files in place and launches nothing. Use **Diagnostics** for the latest report.
 4. Select a card and display, then choose **Apply wallpaper**. Check the full path, arguments and fingerprint before trusting a web or native package. Native programs run with your user permissions. Only approve sources you trust. Files are checked again on launch.
@@ -83,6 +83,6 @@ Build outputs are under `dist\0.4.0-rc.2`. Integration scripts need local fixtur
 
 ## Updating Smiley (0.4.1 updater candidate)
 
-Installed copies can use **Check for updates**. Opening the manager performs one background check; the wallpaper host does not poll or have an updater service. Stable builds receive stable releases; prerelease builds may receive newer RCs. Select **Update available!** to download, then **Install update** to confirm the upgrade. The official GitHub release must have an uploaded SmileySetup.exe with a valid SHA-256 digest; the updater checks the size and digest before installation. HTTPS and the published digest are integrity checks, not independent code-signing attestation. If download or verification fails, the current installation stays unchanged. Portable and isolated test installations do not auto-update.
+Installed copies can use **Check for updates**. Installed copies check silently on startup and at most once per hour while the manager or tray host is running. The host launches the existing manager executable briefly in no-window check-only mode; a shared timestamp and lock prevent duplicate requests. No popup, notification, automatic download or permanent updater service. The manager shows Update available! when a newer release is found. Offline checks wait until the next hour. Stable builds receive stable releases; prerelease builds may receive newer RCs. Select **Update available!** to download, then **Install update** to confirm the upgrade. The official GitHub release must have an uploaded SmileySetup.exe with a valid SHA-256 digest; the updater checks the size and digest before installation. HTTPS and the published digest are integrity checks, not independent code-signing attestation. If download or verification fails, the current installation stays unchanged. Portable and isolated test installations do not auto-update.
 
 The manager shuts down the host gracefully and waits for its exit before setup. Versions are installed side-by-side; imported wallpapers, customisations, and user preferences are preserved. If a new version has problems, close it and run the previous version's Smiley.exe from its versioned folder. Users of RC2 must download this version's installer once before receiving in-app update offers.

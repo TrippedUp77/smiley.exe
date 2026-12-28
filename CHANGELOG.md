@@ -1,5 +1,11 @@
 # Smiley release notes
 
+## 0.4.1-rc.2 (silent hourly update candidate)
+
+- One silent metadata check per hour across the installed manager and tray host; a shared timestamp and mutex prevent duplicate requests, including failed checks.
+- No popup, notification, automatic installer download or extra resident service. Only the existing manager briefly runs in check-only mode when the tray host needs a check.
+- Cached offers are validated against the current version and rechecked against GitHub before an explicitly approved download.
+
 ## 0.4.1-rc.1 (local updater candidate)
 
 - Native one-shot Check for updates control. Checks official GitHub releases when an installed manager opens; no host networking, scheduled service, telemetry, or periodic polling.

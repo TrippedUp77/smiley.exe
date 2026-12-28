@@ -1,4 +1,4 @@
-//! One-shot native HTTPS updater. No service, timer or host-side networking.
+//! Native HTTPS updater with shared, hourly, rate-limited release checks.
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
 use smiley::{
@@ -58,7 +58,7 @@ fn version(s: &str) -> Option<Version> {
     }
     Some(Version(a, b, c, rank))
 }
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
     pub tag: String,
     pub size: u64,
@@ -255,9 +255,154 @@ fn get(hostname: &str, object: &str, limit: u64, mut output: impl Write) -> Resu
         Ok(total)
     }
 }
-pub fn check() -> Result<Option<Release>> {
-    check_version(VERSION)
+const CACHE_FILE: &str = "update-check.json";
+const INTERVAL_SECS: u64 = 3600;
+pub const INTERVAL_MS: u32 = 3_600_000;
+pub const CACHE_CHANGED: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP + 83;
+
+fn now_secs() -> Result<u64> {
+    Ok(UNIX_EPOCH.elapsed()?.as_secs())
 }
+fn recent(attempt: u64, now: u64) -> bool {
+    attempt <= now && now - attempt < INTERVAL_SECS
+}
+#[derive(Debug)]
+struct Cached {
+    at: u64,
+    offer: Option<Release>,
+}
+fn parse_cache(bytes: &[u8], installed: &str) -> Option<Cached> {
+    if bytes.len() > 4096 {
+        return None;
+    }
+    let data: Value = serde_json::from_slice(bytes).ok()?;
+    if data["installed"].as_str()? != installed {
+        return None;
+    }
+    let at = data["attempted"].as_u64()?;
+    let offer = if data["offer"].is_null() {
+        None
+    } else {
+        let tag = data["offer"]["tag"].as_str()?;
+        let size = data["offer"]["size"].as_u64()?;
+        let digest = data["offer"]["sha256"].as_str()?;
+        let v = tag.strip_prefix('v').and_then(version)?;
+        if v <= version(installed)?
+            || tag.contains('-') && !installed.contains('-')
+            || !(1..=MAX_INSTALLER).contains(&size)
+            || digest.len() != 64
+            || !digest.bytes().all(|b| b.is_ascii_hexdigit())
+        {
+            return None;
+        }
+        Some(Release {
+            tag: tag.into(),
+            size,
+            digest: digest.to_ascii_lowercase(),
+        })
+    };
+    Some(Cached { at, offer })
+}
+fn read_cache() -> Option<Cached> {
+    let path = smiley::library::home().join(CACHE_FILE);
+    if fs::metadata(&path).ok()?.len() > 4096 {
+        return None;
+    }
+    parse_cache(&fs::read(path).ok()?, VERSION)
+}
+pub fn cached() -> Option<Release> {
+    let c = read_cache()?;
+    let now = now_secs().ok()?;
+    if recent(c.at, now) { c.offer } else { None }
+}
+fn write_cache(at: u64, release: Option<&Release>) -> Result<()> {
+    let offer = release.map(|r| serde_json::json!({"tag":r.tag,"size":r.size,"sha256":r.digest}));
+    let json = serde_json::json!({"installed":VERSION,"attempted":at,"offer":offer});
+    smiley::library::save(CACHE_FILE, &serde_json::to_vec(&json)?)
+}
+struct CheckLock(HANDLE);
+impl Drop for CheckLock {
+    fn drop(&mut self) {
+        unsafe {
+            windows_sys::Win32::System::Threading::ReleaseMutex(self.0);
+            CloseHandle(self.0);
+        }
+    }
+}
+fn lock_check(wait: u32) -> Result<Option<CheckLock>> {
+    use windows_sys::Win32::{Foundation::WAIT_ABANDONED_0, System::Threading::CreateMutexW};
+    let mutex = unsafe { CreateMutexW(null(), 0, wide(r"Local\Smiley.UpdateCheck.1").as_ptr()) };
+    ensure!(!mutex.is_null(), "Cannot reserve update check");
+    let r = unsafe { WaitForSingleObject(mutex, wait) };
+    if r == WAIT_OBJECT_0 || r == WAIT_ABANDONED_0 {
+        Ok(Some(CheckLock(mutex)))
+    } else {
+        unsafe {
+            CloseHandle(mutex);
+        }
+        Ok(None)
+    }
+}
+fn scheduled_check(manual: bool) -> Result<Option<Release>> {
+    if !manual && read_cache().is_some_and(|c| recent(c.at, now_secs().unwrap_or(0))) {
+        return Ok(cached());
+    }
+    let Some(_lock) = lock_check(if manual { 20000 } else { 0 })? else {
+        if manual {
+            anyhow::bail!("An update check is already in progress. Try again shortly.");
+        }
+        return Ok(cached());
+    };
+    let now = now_secs()?;
+    if !manual && read_cache().is_some_and(|c| recent(c.at, now)) {
+        return Ok(cached());
+    }
+    // Record this attempt before networking, even if disconnected or interrupted.
+    // A failed check will not cause a retry storm on reopen.
+    write_cache(now, None)?;
+    let offer = check_version(VERSION)?;
+    write_cache(now, offer.as_ref())?;
+    Ok(offer)
+}
+pub fn check() -> Result<Option<Release>> {
+    scheduled_check(true)
+}
+pub fn check_silent() -> Result<Option<Release>> {
+    scheduled_check(false)
+}
+pub fn notify_manager() {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
+    unsafe {
+        let h = FindWindowW(smiley::control::ui_name().as_ptr(), null());
+        if !h.is_null() {
+            PostMessageW(h, CACHE_CHANGED, 0, 0);
+        }
+    }
+}
+// Re-fetch the exact release before downloading a cached offer. A stale or
+// altered cache may change the indicator but cannot authorize a different binary.
+fn recheck_release(release: &Release) -> Result<()> {
+    ensure!(
+        release.tag.strip_prefix('v').and_then(version).is_some(),
+        "Invalid release tag"
+    );
+    let mut bytes = Vec::new();
+    get(
+        "api.github.com",
+        &format!("/repos/{OWNER}/{REPO}/releases/tags/{}", release.tag),
+        MAX_META,
+        &mut bytes,
+    )?;
+    let item: Value = serde_json::from_slice(&bytes)?;
+    let actual = select_release(&serde_json::to_vec(&vec![item])?, "0.0.0-rc.0")?
+        .context("Release is no longer available")?;
+    ensure!(
+        &actual == release,
+        "Release metadata changed. Check for updates again."
+    );
+    Ok(())
+}
+
 fn check_version(installed: &str) -> Result<Option<Release>> {
     let mut bytes = Vec::new();
     get(
@@ -314,6 +459,7 @@ impl Drop for Staged {
     }
 }
 pub fn download(release: Release) -> Result<Staged> {
+    recheck_release(&release)?;
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
     let dir = std::env::temp_dir().join(format!("Smiley-update-{}-{nonce}", std::process::id()));
     fs::create_dir(&dir)?;
@@ -450,6 +596,33 @@ mod tests {
         let mut i = item("v0.4.1", false, &good());
         i["assets"][0]["size"] = Value::from(MAX_INSTALLER + 1);
         assert!(select(vec![i], "0.4.0").is_err());
+    }
+    #[test]
+    fn hourly_cache_and_release_channel() {
+        let now = 10_000;
+        assert!(recent(now, now));
+        assert!(recent(now - 3599, now));
+        assert!(!recent(now - 3600, now));
+        assert!(!recent(now + 1, now));
+        let body = serde_json::json!({"installed":"0.4.1-rc.2","attempted":now,"offer":{"tag":"v0.4.2","size":32,"sha256":"a".repeat(64)}});
+        let bytes = serde_json::to_vec(&body).unwrap();
+        let cached = parse_cache(&bytes, "0.4.1-rc.2").unwrap();
+        assert_eq!(cached.at, now);
+        assert_eq!(cached.offer.unwrap().tag, "v0.4.2");
+        assert!(parse_cache(&bytes, "0.4.1").is_none());
+        let mut bad = body.clone();
+        bad["offer"]["sha256"] = Value::String("bad".into());
+        assert!(parse_cache(&serde_json::to_vec(&bad).unwrap(), "0.4.1-rc.2").is_none());
+        let mut bad = body;
+        bad["offer"]["tag"] = Value::String("v0.4.0".into());
+        assert!(parse_cache(&serde_json::to_vec(&bad).unwrap(), "0.4.1-rc.2").is_none());
+        let offline = serde_json::json!({"installed":"0.4.1-rc.2","attempted":now,"offer":null});
+        assert!(
+            parse_cache(&serde_json::to_vec(&offline).unwrap(), "0.4.1-rc.2")
+                .unwrap()
+                .offer
+                .is_none()
+        );
     }
     #[test]
     fn staged_checksum() {

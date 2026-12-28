@@ -27,6 +27,36 @@ use windows_sys::{
 const TRAY: u32 = WM_APP + 1;
 const CHECK: u32 = WM_APP + 2;
 const POWER: u32 = WM_APP + 3;
+const UPDATE_TIMER: usize = 8;
+const UPDATE_HOUR_MS: u32 = 3_600_000;
+fn start_silent_check() {
+    // Only installed Smiley copies participate. This is the existing Win32
+    // manager binary in a short-lived, no-window mode, never a resident service.
+    if std::env::var_os("SMILEY_HOME").is_some() {
+        return;
+    }
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else {
+        return;
+    };
+    let expected = std::path::PathBuf::from(local)
+        .join("Programs")
+        .join("Smiley")
+        .join(env!("CARGO_PKG_VERSION"))
+        .join("smiley-host.exe");
+    let Some(actual) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.canonicalize().ok())
+    else {
+        return;
+    };
+    if expected.canonicalize().ok().as_ref() != Some(&actual) {
+        return;
+    }
+    let _ = std::process::Command::new(binary("Smiley"))
+        .arg("--silent-update-check")
+        .spawn();
+}
+
 thread_local! {
     static TASKBAR: Cell<u32> = const { Cell::new(0) };
     static HOST: Cell<HWND> = const { Cell::new(null_mut()) };
@@ -490,6 +520,8 @@ fn run() -> Result<()> {
             hwndTarget: h,
         };
         tray(h, true);
+        start_silent_check();
+        SetTimer(h, UPDATE_TIMER, UPDATE_HOUR_MS, None);
         let mut state = Host::default();
         state.reload();
         if std::env::args().nth(1).as_deref() == Some("--apply") {
@@ -615,6 +647,7 @@ fn run() -> Result<()> {
                         state.input(m.lParam);
                         DispatchMessageW(&m);
                     }
+                    WM_TIMER if m.wParam == UPDATE_TIMER => start_silent_check(),
                     CHECK | WM_TIMER => tick = true,
                     x if x == restart => {
                         tray(h, true);
@@ -630,6 +663,7 @@ fn run() -> Result<()> {
                 }
             }
         }
+        KillTimer(h, UPDATE_TIMER);
         state.stop();
         state.report("Offline".into());
         tray(h, false);

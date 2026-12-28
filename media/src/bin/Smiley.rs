@@ -40,6 +40,7 @@ enum UpdateResult {
 }
 const UPDATE: usize = 48;
 const UPDATE_DONE: u32 = WM_APP + 82;
+const UPDATE_TIMER: usize = 8;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, IsWindowEnabled, SetFocus,
@@ -793,7 +794,7 @@ impl Library {
         title(
             h,
             UPDATE,
-            if self.update_job.is_some() {
+            if self.update_job.is_some() && self.update_manual {
                 "Checking / downloading..."
             } else if self.staged_update.is_some() {
                 "Install update"
@@ -830,7 +831,12 @@ impl Library {
         self.update_button(h);
         let hwnd = h as usize;
         thread::spawn(move || {
-            let _ = tx.send(updates::check().map(UpdateResult::Checked));
+            let result = if manual {
+                updates::check()
+            } else {
+                updates::check_silent()
+            };
+            let _ = tx.send(result.map(UpdateResult::Checked));
             unsafe {
                 PostMessageW(hwnd as _, UPDATE_DONE, 0, 0);
             }
@@ -880,7 +886,11 @@ Download and verify the official GitHub installer ({:.1} MiB)? Nothing will be i
         let manual = std::mem::take(&mut self.update_manual);
         match rx.recv() {
             Ok(Ok(UpdateResult::Checked(release))) => {
-                self.update_release = release;
+                self.update_release = if manual {
+                    release
+                } else {
+                    updates::cached().or(release)
+                };
                 if manual && self.update_release.is_none() {
                     alert(
                         h,
@@ -1223,6 +1233,14 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
                 }
                 0
             }
+            WM_TIMER if a == UPDATE_TIMER => {
+                ui(|u| {
+                    if host().is_null() {
+                        u.start_update_check(h, false);
+                    }
+                });
+                0
+            }
             WM_TIMER if a == SCROLL_TIMER => {
                 ui(|u| u.scroll_tick(h));
                 0
@@ -1258,6 +1276,18 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
                 {
                     PostMessageW(h, WM_APP + 19, a & 65535, 0);
                 }
+                0
+            }
+            updates::CACHE_CHANGED => {
+                ui(|u| {
+                    if u.update_job.is_none()
+                        && u.staged_update.is_none()
+                        && u.pending_update.is_none()
+                    {
+                        u.update_release = updates::cached();
+                        u.update_button(h);
+                    }
+                });
                 0
             }
             UPDATE_DONE => {
@@ -1312,6 +1342,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
                 0
             }
             WM_DESTROY => {
+                KillTimer(h, UPDATE_TIMER);
                 KillTimer(h, SCROLL_TIMER);
                 KillTimer(h, 2);
                 KillTimer(h, 1);
@@ -1323,6 +1354,13 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
     }
 }
 fn main() -> Result<()> {
+    if std::env::args().nth(1).as_deref() == Some("--silent-update-check") {
+        if updates::installed() {
+            let _ = updates::check_silent();
+            updates::notify_manager();
+        }
+        return Ok(());
+    }
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         CoInitializeEx(null(), COINIT_APARTMENTTHREADED as _);
@@ -1405,6 +1443,9 @@ fn main() -> Result<()> {
             u.read_status(h);
         });
         ShowWindow(h, SW_SHOWNORMAL);
+        if updates::installed() {
+            SetTimer(h, UPDATE_TIMER, updates::INTERVAL_MS, None);
+        }
         if confirm {
             PostMessageW(h, CONFIRM_EXIT, 0, 0);
         } else {

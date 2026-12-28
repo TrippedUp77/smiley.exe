@@ -1,7 +1,8 @@
 param(
  [Parameter(Mandatory)][string]$PreviousSetup,
  [Parameter(Mandatory)][string]$CandidateSetup,
- [Parameter(Mandatory)][string]$Fixture
+ [Parameter(Mandatory)][string]$Fixture,
+ [string]$PreviousVersion="0.4.0-rc.2"
 )
 $ErrorActionPreference='Stop'
 $realShortcut=Join-Path ([Environment]::GetFolderPath('Programs')) 'Smiley.lnk'
@@ -16,13 +17,13 @@ function Install-Isolated($path){
 }
 try {
  Install-Isolated (Resolve-Path $PreviousSetup).Path
- $old="$root\Install\Programs\Smiley\0.4.0-rc.2"
+ $old="$root\Install\Programs\Smiley\$PreviousVersion"
  $oldCtl="$old\smileyctl.exe"
  $result=& $oldCtl import (Resolve-Path $Fixture).Path
- if($LASTEXITCODE -or $result -notmatch '([a-f0-9]{64})'){throw 'RC2 fixture import failed'}
+ if($LASTEXITCODE -or $result -notmatch '([a-f0-9]{64})'){throw 'Previous fixture import failed'}
  $id=$Matches[1]
  & $oldCtl set $id scaling 2|Out-Null
- if($LASTEXITCODE){throw 'RC2 property setup failed'}
+ if($LASTEXITCODE){throw 'Previous property setup failed'}
  @{selected=$id;trusted=@();always=$false}|ConvertTo-Json|Set-Content "$env:SMILEY_HOME\settings.json"
  @{favorite=$true;name='Updater keepsake'}|ConvertTo-Json|Set-Content "$env:SMILEY_HOME\tag-$id.json"
  $shortcut="$root\Install\Start Menu\Smiley.lnk"
@@ -34,7 +35,7 @@ try {
  }
  $hashes=Get-ChildItem $old,$env:SMILEY_HOME -Recurse -File|Sort-Object FullName|Get-FileHash
  Install-Isolated (Resolve-Path $CandidateSetup).Path
- $new="$root\Install\Programs\Smiley\0.4.1-rc.1"
+ $new="$root\Install\Programs\Smiley\0.4.1-rc.2"
  if(! (Test-Path "$new\Smiley.exe")){throw 'Candidate manager missing'}
  if(($ws.CreateShortcut($shortcut)).TargetPath -ne "$new\Smiley.exe"){throw 'Start link not updated'}
  if(($ws.CreateShortcut($startup)).TargetPath -ne "$new\smiley-host.exe"){throw 'Startup link not migrated'}
@@ -47,7 +48,7 @@ try {
    $sum=(Get-FileHash $binary.FullName).Hash
    if("$sum  $($binary.Name)" -notin (Get-Content "$new\SHA256SUMS.txt")){throw "Installed hash mismatch $binary"}
  }
- 'PASS: installed RC2, imported and customised fixture, installed candidate, verified all previous binary/data hashes and new shortcut targets; no wallpaper host launched.'
+ 'PASS: installed previous release, imported and customised fixture, installed candidate, verified all previous binary/data hashes and new shortcut targets; no wallpaper host launched.'
 }finally {
  $env:SMILEY_HOME=$oldHome
  $afterLink=if(Test-Path $realShortcut){(Get-FileHash $realShortcut).Hash}else{''}
