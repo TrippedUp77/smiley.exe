@@ -6,7 +6,13 @@ Windows 11 x64 · 0.4.1-rc.3 · Native Rust and Win32
 
 A lightweight, retro-styled wallpaper engine written in native Rust for Windows 11. The library and host use Win32; native executable wallpapers, still images and video do not require a browser engine. Compatible HTML/WebGL packages use WebView2 only when needed.
 
-**Pre-release:** this is an local release candidate (not yet published), not a fully compatible or production-certified replacement for LivelyWallpaper. See [compatibility](COMPATIBILITY.md), [benchmarks](BENCHMARK.md) and [validation](AFTER-ACTION.md) for measured results and current limitations.
+## Download Smiley
+
+**[⬇ Download SmileySetup.exe (Windows 11 x64)](https://github.com/TrippedUp77/smiley.exe/releases/download/v0.4.1-rc.3/SmileySetup.exe)**
+
+[Release notes and all downloads](https://github.com/TrippedUp77/smiley.exe/releases/tag/v0.4.1-rc.3) | [Portable ZIP](https://github.com/TrippedUp77/smiley.exe/releases/download/v0.4.1-rc.3/Smiley-win64.zip) | [SHA-256 checksums](https://github.com/TrippedUp77/smiley.exe/releases/download/v0.4.1-rc.3/SHA256SUMS.txt)
+
+**Pre-release:** 0.4.1 RC3 is a release candidate, not a production-certified or fully compatible replacement for LivelyWallpaper. The installer is unsigned. Upgrade by exiting older Smiley versions and running the installer; existing data and recognised shortcuts are retained. See [compatibility](COMPATIBILITY.md), [benchmarks](BENCHMARK.md) and [validation](AFTER-ACTION.md) for measured results and current limitations.
 ## Install and play
 
 1. Exit any older Smiley host first. Run the standalone **SmileySetup.exe** or extract all of Smiley-win64.zip and run the setup inside it. The unsigned per-user installer puts the app under `%LOCALAPPDATA%\Programs\Smiley\0.4.1-rc.3` and creates a permanent launcher. Existing recognized Smiley shortcuts migrate to the permanent path. Portable and installed copies share the same user data by default. For portable use, run **Smiley.exe** in the extracted folder. Keep the other files beside it.
