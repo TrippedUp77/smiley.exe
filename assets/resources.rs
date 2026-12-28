@@ -13,6 +13,14 @@ fn main() {
     }
     println!("cargo:rerun-if-changed=../assets/Smiley.ico");
     println!("cargo:rerun-if-changed=../assets/resources.rs");
+    let product_version = env::var("CARGO_PKG_VERSION").expect("Package version");
+    let major: u16 = env::var("CARGO_PKG_VERSION_MAJOR").unwrap().parse().unwrap();
+    let minor: u16 = env::var("CARGO_PKG_VERSION_MINOR").unwrap().parse().unwrap();
+    let patch: u16 = env::var("CARGO_PKG_VERSION_PATCH").unwrap().parse().unwrap();
+    let pre = env::var("CARGO_PKG_VERSION_PRE").unwrap();
+    let revision: u16 = pre.strip_prefix("rc.").map(|n| n.parse().expect("RC number fits Windows version resource")).unwrap_or(0);
+    let flags = if pre.is_empty() { "0" } else { "0x2" };
+    let numeric_version = format!("{major},{minor},{patch},{revision}");
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::copy("../assets/Smiley.ico", out.join("Smiley.ico")).unwrap();
     for entry in fs::read_dir("src/bin").unwrap() {
@@ -35,10 +43,10 @@ fn main() {
             r#"
 101 ICON "Smiley.ico"
 1 VERSIONINFO
- FILEVERSION 0,4,0,1
- PRODUCTVERSION 0,4,0,1
+ FILEVERSION {numeric_version}
+ PRODUCTVERSION {numeric_version}
  FILEFLAGSMASK 0x3f
- FILEFLAGS 0
+ FILEFLAGS {flags}
  FILEOS 0x40004
  FILETYPE 1
 BEGIN
@@ -49,8 +57,8 @@ BEGIN
    VALUE "ProductName", "smiley.exe"
    VALUE "CompanyName", "smiley.exe"
    VALUE "FileDescription", "smiley.exe - {role}"
-   VALUE "FileVersion", "0.4.0-rc.1"
-   VALUE "ProductVersion", "0.4.0-rc.1"
+   VALUE "FileVersion", "{product_version}"
+   VALUE "ProductVersion", "{product_version}"
    VALUE "InternalName", "{bin}"
    VALUE "OriginalFilename", "{bin}.exe"
    VALUE "Comments", "Because it makes you smile."

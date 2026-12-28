@@ -1,5 +1,7 @@
-param([string]$Bin="$PSScriptRoot\dist\Smiley")
+param([string]$Bin="$PSScriptRoot\dist\Smiley",[string]$Version="")
 $ErrorActionPreference='Stop'
+if (!$Version) { $Version = [regex]::Match((Get-Content "$PSScriptRoot\media\Cargo.toml" -Raw),'(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value }
+if (!$Version) { throw 'Expected package version unavailable' }
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;
@@ -16,6 +18,7 @@ foreach($file in Get-ChildItem "$Bin\*.exe","$Bin\*.dll"){
  $hash=(Get-FileHash -LiteralPath $file.FullName).Hash
  if ("$hash  $($file.Name)" -notin $sums){throw "Checksum mismatch $file"}
  if ($file.Extension -eq '.dll'){continue}
+ if ($file.VersionInfo.ProductVersion -cne $Version -or $file.VersionInfo.FileVersion -cne $Version) { throw "Version metadata mismatch $file ($($file.VersionInfo.ProductVersion), expected $Version)" }
  if($file.VersionInfo.ProductName -cne 'smiley.exe' -or $file.VersionInfo.Comments -cne 'Because it makes you smile.'){throw "Metadata mismatch $file"}
  $m=[SmileyResource]::LoadLibraryExW($file.FullName,0,2)
  if (!$m){throw "No resources in $file"}

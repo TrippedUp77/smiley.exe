@@ -32,6 +32,14 @@ use grid::*;
 mod console;
 use console::*;
 use panel::*;
+#[path = "../updates.rs"]
+mod updates;
+enum UpdateResult {
+    Checked(Option<updates::Release>),
+    Downloaded(updates::Staged),
+}
+const UPDATE: usize = 48;
+const UPDATE_DONE: u32 = WM_APP + 82;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, IsWindowEnabled, SetFocus,
@@ -76,6 +84,11 @@ struct Library {
     report: bool,
     panel: Option<Panel>,
     logo: HICON,
+    update_job: Option<Receiver<Result<UpdateResult>>>,
+    update_manual: bool,
+    update_release: Option<updates::Release>,
+    staged_update: Option<updates::Staged>,
+    pending_update: Option<updates::Pending>,
 }
 thread_local! {static UI:RefCell<Library>=RefCell::new(Library::default());}
 fn ui(f: impl FnOnce(&mut Library)) {
@@ -355,6 +368,7 @@ impl Library {
                 (24, "Pause"),
                 (25, "Resume"),
                 (26, "Diagnostics"),
+                (UPDATE, "Check for updates"),
                 (27, "SHUTDOWN"),
                 (28, "Settings"),
                 (31, "Customize"),
@@ -409,7 +423,7 @@ impl Library {
                     null(),
                 );
             }
-            for id in 10..=47 {
+            for id in 10..=48 {
                 let ctl = child(h, id);
                 if !ctl.is_null() {
                     skin(ctl);
@@ -492,7 +506,7 @@ impl Library {
         self.report = report;
         for id in [
             LIST, DISPLAY, POLICY, 20, 21, 22, 23, 24, 25, 26, 27, 28, 31, REMOVE, SEARCH, CLEAR,
-            ALL, STARS, STAR, RENAME,
+            ALL, STARS, STAR, RENAME, UPDATE,
         ] {
             show(h, id, !report);
         }
@@ -582,6 +596,7 @@ impl Library {
                 (24, x, 579 - dy, 131, 30),
                 (25, x + 138, 579 - dy, 131, 30),
                 (26, 18, height - 48, 110, 32),
+                (UPDATE, 136, height - 48, 196, 32),
                 (27, w - 147, height - 48, 129, 32),
                 (28, w - 259, height - 48, 104, 32),
                 (REPORT, 20, 90, w - 40, height - 165),
@@ -774,6 +789,138 @@ impl Library {
         });
         Ok(())
     }
+    fn update_button(&self, h: HWND) {
+        title(
+            h,
+            UPDATE,
+            if self.update_job.is_some() {
+                "Checking / downloading..."
+            } else if self.staged_update.is_some() {
+                "Install update"
+            } else if self.update_release.is_some() {
+                "Update available!"
+            } else {
+                "Check for updates"
+            },
+        );
+        unsafe {
+            EnableWindow(
+                child(h, UPDATE),
+                (self.update_job.is_none() && self.pending_update.is_none()) as _,
+            );
+        }
+        refresh(child(h, UPDATE));
+    }
+    fn start_update_check(&mut self, h: HWND, manual: bool) {
+        if self.update_job.is_some() {
+            return;
+        }
+        if !updates::installed() {
+            if manual {
+                alert(
+                    h,
+                    "The updater is available in installed versions of Smiley. Portable copies can download a new release directly from GitHub.",
+                );
+            }
+            return;
+        }
+        self.update_manual = manual;
+        let (tx, rx) = channel();
+        self.update_job = Some(rx);
+        self.update_button(h);
+        let hwnd = h as usize;
+        thread::spawn(move || {
+            let _ = tx.send(updates::check().map(UpdateResult::Checked));
+            unsafe {
+                PostMessageW(hwnd as _, UPDATE_DONE, 0, 0);
+            }
+        });
+    }
+    fn update_command(&mut self, h: HWND) -> Result<()> {
+        if self.report || self.panel.is_some() || self.update_job.is_some() {
+            return Ok(());
+        }
+        if let Some(staged) = self.staged_update.take() {
+            if !ask(h,&format!("Install Smiley {} now?
+
+The manager and wallpaper host will close, the new version will be installed separately, and your existing library and settings will be kept. The previous version remains available.", staged.release.version())){
+                self.staged_update=Some(staged);
+                return Ok(());
+            }
+            self.pending_update = Some(updates::Pending::prepare(staged)?);
+            unsafe {
+                PostMessageW(h, WM_CLOSE, 0, 0);
+            }
+            return Ok(());
+        }
+        if let Some(release) = self.update_release.clone() {
+            if !ask(h,&format!("Smiley {} is available.
+
+Download and verify the official GitHub installer ({:.1} MiB)? Nothing will be installed until you confirm.",release.version(),release.size as f64/1048576.0)){return Ok(());}
+            let (tx, rx) = channel();
+            self.update_job = Some(rx);
+            self.update_manual = true;
+            self.update_button(h);
+            let hwnd = h as usize;
+            thread::spawn(move || {
+                let _ = tx.send(updates::download(release).map(UpdateResult::Downloaded));
+                unsafe {
+                    PostMessageW(hwnd as _, UPDATE_DONE, 0, 0);
+                }
+            });
+        } else {
+            self.start_update_check(h, true);
+        }
+        Ok(())
+    }
+    fn finish_update_job(&mut self, h: HWND) {
+        let Some(rx) = self.update_job.take() else {
+            return;
+        };
+        let manual = std::mem::take(&mut self.update_manual);
+        match rx.recv() {
+            Ok(Ok(UpdateResult::Checked(release))) => {
+                self.update_release = release;
+                if manual && self.update_release.is_none() {
+                    alert(
+                        h,
+                        &format!("Smiley {} is up to date.", env!("CARGO_PKG_VERSION")),
+                    );
+                }
+            }
+            Ok(Ok(UpdateResult::Downloaded(staged))) => {
+                self.staged_update = Some(staged);
+                if manual {
+                    alert(
+                        h,
+                        "Installer verified. Click Install update when you're ready.",
+                    );
+                }
+            }
+            Ok(Err(e)) => {
+                if manual {
+                    alert(
+                        h,
+                        &format!(
+                            "Update unavailable.
+{e:#}
+
+Your current installation has not changed."
+                        ),
+                    );
+                }
+            }
+            Err(_) => {
+                if manual {
+                    alert(
+                        h,
+                        "Update check ended unexpectedly. Your current installation has not changed.",
+                    );
+                }
+            }
+        }
+        self.update_button(h);
+    }
     fn command(&mut self, h: HWND, id: usize) -> Result<()> {
         if self.rx.is_some()
             || self.checking.is_some() && !matches!(id, LIST | SEARCH | CLEAR | ALL | STARS)
@@ -813,6 +960,7 @@ impl Library {
             }
             23 => self.apply(h)?,
             REMOVE => self.remove(h)?,
+            UPDATE => self.update_command(h)?,
             24 => send(PAUSE)?,
             25 => send(RESUME)?,
             26 => {
@@ -1112,6 +1260,10 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
                 }
                 0
             }
+            UPDATE_DONE => {
+                ui(|u| u.finish_update_job(h));
+                0
+            }
             DONE => {
                 ui(|u| {
                     if let Err(e) = u.done(h) {
@@ -1256,7 +1408,10 @@ fn main() -> Result<()> {
         if confirm {
             PostMessageW(h, CONFIRM_EXIT, 0, 0);
         } else {
-            ui(|u| u.effect(h, 1));
+            ui(|u| {
+                u.effect(h, 1);
+                u.start_update_check(h, false);
+            });
         }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
@@ -1340,8 +1495,20 @@ fn main() -> Result<()> {
                 DeleteObject(f);
             }
         });
+        let mut pending = None;
+        ui(|u| pending = u.pending_update.take());
         CloseHandle(lock);
         CoUninitialize();
+        if let Some(update) = pending
+            && let Err(e) = update.run()
+        {
+            alert(
+                null_mut(),
+                &format!(
+                    "Update did not complete.\n{e:#}\n\nThe previous Smiley version remains available."
+                ),
+            );
+        }
         Ok(())
     }
 }

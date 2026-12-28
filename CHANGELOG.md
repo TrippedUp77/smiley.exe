@@ -1,5 +1,14 @@
 # Smiley release notes
 
+## 0.4.1-rc.1 (local updater candidate)
+
+- Native one-shot Check for updates control. Checks official GitHub releases when an installed manager opens; no host networking, scheduled service, telemetry, or periodic polling.
+- Stable installs only offer stable releases; RC installs can receive newer release candidates and stable builds. The current or older version is never installed.
+- Fetches the selected release installer over HTTPS; requires GitHub's SHA-256 digest and exact file length. Verifies before showing Install update, and again before launch. No unsigned downloaded program is executed silently; user confirms the download and installation separately.
+- Stops the wallpaper host gracefully, waits for its process to exit, installs into the existing versioned directory scheme, and relaunches after successful setup. Previous program binaries and library remain intact.
+- Windows resource version is now derived from Cargo metadata; release validation rejects mislabeled binaries.
+- No public release or installation on the real user profile.
+
 ## 0.4.0-rc.2 - Desktop Z-order repair
 
 - Prevent internally managed media windows from moving above Explorer's raised-desktop icon view; restore misplaced wallpaper siblings via reorder events and existing host checks, without activating windows or changing geometry.

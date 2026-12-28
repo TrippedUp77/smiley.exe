@@ -12,8 +12,9 @@ Invoke-BuildStep clippy --all-targets --locked '--' -D warnings
 $env:CARGO_TARGET_DIR="$PWD\target\rc"
 $env:CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=build"
 Invoke-BuildStep test --release --locked -p smiley --lib
+Invoke-BuildStep test --release --locked -p smiley-media --bin Smiley
 Invoke-BuildStep build --release --locked --workspace --bins
-$version='0.4.0-rc.2'
+$version='0.4.1-rc.1'
 $dest="$PSScriptRoot\dist\$version"
 $dir=New-Item -ItemType Directory -Path "$dest\Smiley" -Force
 foreach($bin in 'Smiley','SmileySetup','smiley-host','smileyctl','smiley-image','smiley-video','smiley-web'){
@@ -38,7 +39,7 @@ foreach($file in 'README.md','COMPATIBILITY.md','AFTER-ACTION.md','CHANGELOG.md'
  if(Test-Path $file){Copy-Item -LiteralPath $file -Destination $dir}
 }
 Get-ChildItem -LiteralPath $dir -File | Where-Object Extension -In '.dll','.exe' | Get-FileHash | ForEach-Object {"$($_.Hash)  $(Split-Path $_.Path -Leaf)"} | Set-Content "$dir\SHA256SUMS.txt"
-& "$PSScriptRoot\Test-Release.ps1" -Bin $dir.FullName
+& "$PSScriptRoot\Test-Release.ps1" -Bin $dir.FullName -Version $version
 $allowed=@('Smiley.exe','SmileySetup.exe','smiley-host.exe','smileyctl.exe','smiley-image.exe','smiley-video.exe','smiley-web.exe','WebView2Loader.dll','Smiley.ico','THIRD-PARTY.txt','SHA256SUMS.txt','README.md','COMPATIBILITY.md','AFTER-ACTION.md','CHANGELOG.md','BENCHMARK.md','UI-ROADMAP.md')
 if(Get-ChildItem $dir -Force|Where-Object Name -notin $allowed){throw "Unexpected portable package contents"}
 $env:SMILEY_BUNDLE_DIR=$dir.FullName
@@ -47,7 +48,7 @@ try {
  Copy-Item -LiteralPath 'target\rc\release\SmileySetup.exe' -Destination "$dest\SmileySetup.exe"
 }finally{Remove-Item Env:\SMILEY_BUNDLE_DIR}
 Compress-Archive -LiteralPath $dir.FullName -DestinationPath "$dest\Smiley-win64.zip" -Force
-$source=@('assets','engine','media','Cargo.toml','Cargo.lock','.gitignore','dev.ps1','Build.ps1','README.md','COMPATIBILITY.md','AFTER-ACTION.md','CHANGELOG.md','BENCHMARK.md','UI-ROADMAP.md') + @(Get-ChildItem -File -Path 'Test-*.ps1' | Where-Object Name -notin 'Test-Library.ps1','Test-Shell.ps1' | Select-Object -ExpandProperty FullName)
+$source=@('assets','engine','media','Cargo.toml','Cargo.lock','.gitignore','LICENSE','dev.ps1','Build.ps1','README.md','COMPATIBILITY.md','AFTER-ACTION.md','CHANGELOG.md','BENCHMARK.md','UI-ROADMAP.md') + @(Get-ChildItem -File -Path 'Test-*.ps1' | Where-Object Name -notin 'Test-Library.ps1','Test-Shell.ps1' | Select-Object -ExpandProperty FullName)
 Compress-Archive -LiteralPath $source -DestinationPath "$dest\Smiley-source.zip" -Force
 Get-FileHash "$dest\SmileySetup.exe","$dest\Smiley-win64.zip","$dest\Smiley-source.zip"|ForEach-Object {"$($_.Hash)  $(Split-Path $_.Path -Leaf)"}|Set-Content "$dest\SHA256SUMS.txt"
 Write-Host "Release in $dest"

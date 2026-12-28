@@ -510,7 +510,7 @@ impl Library {
                     text(
                         dc,
                         f[0],
-                        rect_xy(s(142), bottom - s(48), w - s(414), s(32)),
+                        rect_xy(s(344), bottom - s(48), w - s(616), s(32)),
                         &label,
                         LAVENDER,
                         false,
