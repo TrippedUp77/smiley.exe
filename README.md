@@ -8,9 +8,9 @@ A lightweight, retro-styled wallpaper engine written in native Rust for Windows 
 
 **Trust & transparency:** [Privacy policy](PRIVACY.md) | [Security policy and private vulnerability reporting](SECURITY.md)
 
-## Local candidate
+## Download 0.4.1-rc.7
 
-This unsigned candidate is for owner validation. It has not been published. The standalone installer, portable ZIP, source ZIP and checksum manifest are produced together. See [validation](AFTER-ACTION.md) and [compatibility](COMPATIBILITY.md).
+**[Download SmileySetup.exe](https://github.com/TrippedUp77/smiley.exe/releases/download/v0.4.1-rc.7/SmileySetup.exe)** | [Release notes and alternative downloads](https://github.com/TrippedUp77/smiley.exe/releases/tag/v0.4.1-rc.7). This unsigned prerelease has passed isolated upgrade, rollback, XD and control regression checks. See [validation](AFTER-ACTION.md) and [compatibility](COMPATIBILITY.md).
 
 ## Install and play
 
