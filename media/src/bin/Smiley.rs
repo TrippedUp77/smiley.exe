@@ -1685,10 +1685,10 @@ mod release_note_tests {
     #[test]
     fn current_release_notes_are_bundled_and_scoped() {
         let notes = release_notes(CHANGELOG, VERSION).expect("Missing current release notes");
-        assert!(notes.contains("XD mascot reaction"));
-        assert!(notes.contains("accepted deferred selection"));
-        assert!(notes.contains("Duplicate applies"));
-        assert!(!notes.contains("cancelled Windows shutdown"));
+        assert!(notes.contains("transient wallpaper status write failures"));
+        assert!(notes.contains("successful atomic status write"));
+        assert!(notes.contains("Healthy idle operation adds no polling"));
+        assert!(!notes.contains("accepted deferred selection"));
     }
 
     #[test]

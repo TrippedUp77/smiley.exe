@@ -1,5 +1,12 @@
 # Smiley release notes
 
+## 0.4.1-rc.6 (wallpaper status reliability)
+
+- Retry transient wallpaper status write failures with bounded backoff rather than leaving the library stuck on an outdated status.
+- Notify the manager only after a successful atomic status write; the latest desired status supersedes any older pending one.
+- Healthy idle operation adds no polling or background service. Wallpaper rendering, playback, XD feedback, update checks and permanent shortcuts are unchanged.
+- Validation: native file-lock reproduction on RC5 and recovery on the isolated candidate, with status retry and XD regression tests. Extended desktop soak remains separate.
+
 ## 0.4.1-rc.5 (wallpaper switch feedback)
 
 - Restore the XD mascot reaction after a confirmed wallpaper switch even when a validated selection is deliberately deferred by Pause when covered, Stop player when covered or manual pause.
