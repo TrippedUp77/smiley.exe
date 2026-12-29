@@ -6,6 +6,8 @@ Windows 11 x64 · 0.4.1-rc.4 · Native Rust and Win32
 
 A lightweight, retro-styled wallpaper engine written in native Rust for Windows 11. The library and host use Win32; native executable wallpapers, still images and video do not require a browser engine. Compatible HTML/WebGL packages use WebView2 only when needed.
 
+**Trust & transparency:** [Privacy policy](PRIVACY.md) | [Security policy and private vulnerability reporting](SECURITY.md)
+
 ## Download Smiley
 
 **[⬇ Download SmileySetup.exe (Windows 11 x64)](https://github.com/TrippedUp77/smiley.exe/releases/download/v0.4.1-rc.4/SmileySetup.exe)**
