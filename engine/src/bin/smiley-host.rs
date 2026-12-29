@@ -202,6 +202,7 @@ struct Host {
     last_point: Option<Instant>,
     settling: u32,
     request: isize,
+    acknowledged: isize,
     ready: bool,
 }
 impl Host {
@@ -215,6 +216,18 @@ impl Host {
                 }
             }
             self.status = s
+        }
+    }
+    fn acknowledge_applied(&mut self, outcome: usize) {
+        let token = std::mem::take(&mut self.request);
+        if token != 0 && token != self.acknowledged {
+            self.acknowledged = token;
+            unsafe {
+                let ui = FindWindowW(ui_name().as_ptr(), null());
+                if !ui.is_null() {
+                    PostMessageW(ui, APPLIED, outcome, token);
+                }
+            }
         }
     }
     fn reload(&mut self) -> bool {
@@ -275,8 +288,19 @@ impl Host {
                 !cfg.always && covered(*r, *work)
             };
         if paused && (cfg.stop || self.player.is_none()) {
-            self.stop();
+            // An intentional pause must not suppress the selection acknowledgement.
+            // Validate the exact package before acknowledging a deferred selection,
+            // but leave the player stopped until playback is permitted.
+            let pending = self.request != 0;
+            if pending {
+                Item::load(&cfg.selected)?.authorized(cfg)?;
+            }
+            let released = self.stop();
+            if pending {
+                ensure!(released, "Could not release the previous player");
+            }
             self.report("Paused • player stopped".into());
+            self.acknowledge_applied(APPLIED_DEFERRED);
             return Ok(3000);
         }
         let ctx = desktop(!self.shell_requested);
@@ -369,14 +393,12 @@ impl Host {
         if !paused {
             repair_order(window, d);
         }
-        if self.ready && !paused && self.request != 0 {
-            unsafe {
-                let ui = FindWindowW(ui_name().as_ptr(), null());
-                if !ui.is_null() {
-                    PostMessageW(ui, APPLIED, 0, self.request);
-                }
-            }
-            self.request = 0;
+        if self.ready && self.request != 0 {
+            self.acknowledge_applied(if paused {
+                APPLIED_DEFERRED
+            } else {
+                APPLIED_PLAYING
+            });
         }
         if self.player.as_ref().unwrap().started.elapsed().as_secs() > 60 {
             self.failures = 0

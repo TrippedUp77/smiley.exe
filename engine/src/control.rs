@@ -103,6 +103,10 @@ pub(crate) fn wait_for_reload() -> Result<()> {
 pub const APPLY: usize = 8;
 pub const REFRESH_STATUS: u32 = WM_APP + 74;
 pub const APPLIED: u32 = WM_APP + 75;
+// APPLIED acknowledges an accepted selection, not necessarily visible playback.
+// Zero preserves compatibility with earlier hosts for a successfully attached player.
+pub const APPLIED_PLAYING: usize = 0;
+pub const APPLIED_DEFERRED: usize = 1;
 pub const READY: u32 = WM_APP + 76;
 pub fn apply_confirmed(token: isize) -> Result<()> {
     let h = host();

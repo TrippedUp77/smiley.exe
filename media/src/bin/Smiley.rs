@@ -73,6 +73,29 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, IsWindowEnabled, SetFocus,
 };
+fn apply_token(
+    previous: &Config,
+    next: &Config,
+    host_online: bool,
+    pending: isize,
+    fresh: isize,
+) -> isize {
+    if !host_online || previous.selected != next.selected || previous.screen != next.screen {
+        fresh
+    } else {
+        // Reapplying the same selection should not create a second celebration
+        // or cancel an already-pending acknowledgement for that selection.
+        pending
+    }
+}
+fn consume_applied(pending: &mut isize, token: isize, outcome: usize) -> bool {
+    if token != 0 && token == *pending && matches!(outcome, APPLIED_PLAYING | APPLIED_DEFERRED) {
+        *pending = 0;
+        true
+    } else {
+        false
+    }
+}
 const MAGENTA: u32 = 0xadffac;
 const SELECTED: u32 = 0x153d19;
 const LIST: usize = 10;
@@ -856,7 +879,6 @@ impl Library {
         c.stop = mode == 2;
         let (tx, rx) = channel();
         self.checking = Some(rx);
-        self.fx.request = 0;
         let hwnd = h as usize;
 
         thread::spawn(move || {
@@ -1173,12 +1195,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
                             .take()
                             .context("Verification cancelled")?
                             .recv()??;
-                        let changed = c.selected != u.grid.active
-                            || host().is_null()
-                            || !u.grid.status.starts_with("Playing");
+                        let previous = Config::load();
+                        let fresh = (std::time::UNIX_EPOCH.elapsed()?.as_nanos() as isize) | 1;
+                        let token =
+                            apply_token(&previous, &c, !host().is_null(), u.fx.request, fresh);
                         c.save()?;
-                        let token = (std::time::UNIX_EPOCH.elapsed()?.as_nanos() as isize) | 1;
-                        apply_confirmed(if changed { token } else { 0 })?;
+                        apply_confirmed(token)?;
                         u.fx.request = token;
                         u.grid.active = c.selected;
                         u.grid.status = "Starting…".into();
@@ -1231,10 +1253,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
             }
             APPLIED => {
                 ui(|u| {
-                    if b != 0 && b == u.fx.request {
-                        u.fx.request = 0;
+                    if consume_applied(&mut u.fx.request, b, a) {
                         u.read_status(h);
-                        if !u.report && u.dialog == 0 && u.grid.status.starts_with("Playing") {
+                        // The host confirms the selection, including a validated
+                        // deferred apply. Status-file timing is not an animation gate.
+                        if !u.report && u.dialog == 0 && u.panel.is_none() {
                             u.effect(h, 2)
                         }
                     }
@@ -1678,5 +1701,54 @@ mod release_note_tests {
         );
         assert!(release_notes(sample, "1.0.0-rc.5").is_none());
         assert_ne!(notes_marker("1.0.0-rc.4"), notes_marker("1.0.0-rc.5"));
+    }
+}
+
+#[cfg(test)]
+mod apply_animation_tests {
+    use super::*;
+
+    fn config(id: &str, screen: &str) -> Config {
+        Config {
+            selected: id.into(),
+            screen: screen.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn new_selection_gets_token_independent_of_playback_policy() {
+        let from = config("a", "display");
+        let mut to = config("b", "display");
+        assert_eq!(apply_token(&from, &to, true, 0, 11), 11);
+        to.stop = true;
+        assert_eq!(apply_token(&from, &to, true, 0, 13), 13);
+    }
+
+    #[test]
+    fn repeated_apply_preserves_single_pending_token() {
+        let c = config("a", "display");
+        assert_eq!(apply_token(&c, &c, true, 0, 11), 0);
+        assert_eq!(apply_token(&c, &c, true, 7, 11), 7);
+        let mut policy_only = c.clone();
+        policy_only.always = true;
+        assert_eq!(apply_token(&c, &policy_only, true, 0, 11), 0);
+        assert_eq!(apply_token(&c, &c, false, 7, 11), 11);
+        assert_eq!(apply_token(&c, &config("a", "other"), true, 7, 11), 11);
+    }
+
+    #[test]
+    fn deferred_and_playing_acknowledgements_are_one_shot() {
+        for outcome in [APPLIED_PLAYING, APPLIED_DEFERRED] {
+            let mut request = 11;
+            assert!(!consume_applied(&mut request, 9, outcome));
+            assert_eq!(request, 11);
+            assert!(!consume_applied(&mut request, 11, 99));
+            assert_eq!(request, 11);
+            assert!(consume_applied(&mut request, 11, outcome));
+            assert_eq!(request, 0);
+            assert!(!consume_applied(&mut request, 11, outcome));
+            assert!(!consume_applied(&mut request, 0, outcome));
+        }
     }
 }
