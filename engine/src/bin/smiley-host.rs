@@ -29,6 +29,14 @@ const CHECK: u32 = WM_APP + 2;
 const POWER: u32 = WM_APP + 3;
 const UPDATE_TIMER: usize = 8;
 const UPDATE_HOUR_MS: u32 = 3_600_000;
+const STATUS_RETRY_INITIAL_MS: u32 = 250;
+const STATUS_RETRY_MAX_MS: u32 = 30_000;
+
+fn write_status(s: &str) -> Result<()> {
+    let dir = home();
+    std::fs::create_dir_all(&dir)?;
+    smiley::installation::atomic_write(&dir.join("status.txt"), s.as_bytes())
+}
 fn start_silent_check() {
     // Only installed Smiley copies participate. This is the existing Win32
     // manager binary in a short-lived, no-window mode, never a resident service.
@@ -197,6 +205,8 @@ struct Host {
     failures: u32,
     retry: Option<Instant>,
     status: String,
+    status_retry: Option<Instant>,
+    status_backoff_ms: u32,
     started: Option<Instant>,
     shell_requested: bool,
     last_point: Option<Instant>,
@@ -207,16 +217,55 @@ struct Host {
 }
 impl Host {
     fn report(&mut self, s: String) {
+        self.queue_status(s, Instant::now());
+        self.flush_status();
+    }
+    fn queue_status(&mut self, s: String, now: Instant) {
         if s != self.status {
-            let _ = save("status.txt", s.as_bytes());
+            // Only the latest real state is relevant; supersede a pending older
+            // write without changing the underlying wallpaper lifecycle.
+            self.status = s;
+            self.status_retry = Some(now);
+            self.status_backoff_ms = STATUS_RETRY_INITIAL_MS;
+        }
+    }
+    fn try_status_write(
+        &mut self,
+        now: Instant,
+        mut write: impl FnMut(&str) -> Result<()>,
+    ) -> bool {
+        if self.status_retry.is_none_or(|at| at > now) {
+            return false;
+        }
+        if write(&self.status).is_ok() {
+            self.status_retry = None;
+            self.status_backoff_ms = 0;
+            true
+        } else {
+            let delay = self.status_backoff_ms.max(STATUS_RETRY_INITIAL_MS);
+            self.status_retry = Some(now + Duration::from_millis(delay.into()));
+            self.status_backoff_ms = (delay * 2).min(STATUS_RETRY_MAX_MS);
+            false
+        }
+    }
+    fn flush_status(&mut self) {
+        // The manager must only refresh after the committed status is visible.
+        if self.try_status_write(Instant::now(), write_status) {
             unsafe {
                 let ui = FindWindowW(ui_name().as_ptr(), null());
                 if !ui.is_null() {
                     PostMessageW(ui, REFRESH_STATUS, 0, 0);
                 }
             }
-            self.status = s
         }
+    }
+    fn wait_for_status(&self, now: Instant, lifecycle_wait: u32) -> u32 {
+        // Reuse the existing host timer, but only shorten its deadline while
+        // a real write is pending. An idle healthy host still waits INFINITE.
+        self.status_retry.map_or(lifecycle_wait, |at| {
+            let ms = at.saturating_duration_since(now).as_millis().max(1) as u32;
+            lifecycle_wait.min(ms)
+        })
     }
     fn acknowledge_applied(&mut self, outcome: usize) {
         let token = std::mem::take(&mut self.request);
@@ -406,7 +455,7 @@ impl Host {
         Ok(3000)
     }
     fn check(&mut self) -> u32 {
-        match self.sync() {
+        let wait = match self.sync() {
             Ok(ms) => ms,
             Err(e) => {
                 self.stop();
@@ -424,7 +473,9 @@ impl Host {
                 ));
                 delay * 1000
             }
-        }
+        };
+        self.flush_status();
+        self.wait_for_status(Instant::now(), wait)
     }
     fn input(&mut self, b: isize) {
         unsafe {
@@ -717,13 +768,103 @@ fn main() {
     let result = smiley::installation::forward_if_redirected("smiley-host.exe")
         .and_then(|redirected| if redirected { Ok(()) } else { run() });
     if let Err(e) = result {
-        let _ = save("status.txt", format!("{e:#}").as_bytes());
+        let _ = write_status(&format!("{e:#}"));
     }
 }
 
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+
+    #[test]
+    fn pending_status_recovers_without_waiting_for_a_state_change() {
+        let mut state = Host::default();
+        let now = Instant::now();
+        state.queue_status("Playing".into(), now);
+        let mut attempts = 0;
+        assert!(!state.try_status_write(now, |_| {
+            attempts += 1;
+            Err(anyhow::anyhow!("sharing violation"))
+        }));
+        assert_eq!(attempts, 1);
+        assert_eq!(
+            state.wait_for_status(now, INFINITE),
+            STATUS_RETRY_INITIAL_MS
+        );
+        state.queue_status("Playing".into(), now + Duration::from_millis(5));
+        assert!(
+            !state.try_status_write(now + Duration::from_millis(5), |_| {
+                panic!("identical state must not reset retry deadline")
+            })
+        );
+        let due = now + Duration::from_millis(STATUS_RETRY_INITIAL_MS.into());
+        assert!(state.try_status_write(due, |s| {
+            attempts += 1;
+            assert_eq!(s, "Playing");
+            Ok(())
+        }));
+        assert_eq!(attempts, 2);
+        assert_eq!(state.wait_for_status(due, INFINITE), INFINITE);
+        assert!(!state.try_status_write(due, |_| panic!("idle status must not poll")));
+    }
+
+    #[test]
+    fn newest_status_wins_and_retry_is_bounded() {
+        let mut state = Host::default();
+        let mut now = Instant::now();
+        state.queue_status("Placing".into(), now);
+        for _ in 0..20 {
+            assert!(!state.try_status_write(now, |_| Err(anyhow::anyhow!("locked"))));
+            let wait = state.wait_for_status(now, INFINITE);
+            assert!((STATUS_RETRY_INITIAL_MS..=STATUS_RETRY_MAX_MS).contains(&wait));
+            now += Duration::from_millis(wait.into());
+        }
+        assert_eq!(state.status_backoff_ms, STATUS_RETRY_MAX_MS);
+        now -= Duration::from_millis(1);
+        state.queue_status("Paused".into(), now);
+        assert!(state.try_status_write(now, |s| {
+            assert_eq!(s, "Paused");
+            Ok(())
+        }));
+        assert_eq!(state.wait_for_status(now, 3000), 3000);
+    }
+
+    #[test]
+    fn locked_status_file_preserves_committed_text_and_cleans_failed_temp() {
+        use std::fs::{self, OpenOptions};
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        let dir = std::env::temp_dir().join(format!(
+            "smiley-status-{}-{}",
+            std::process::id(),
+            std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("status.txt");
+        fs::write(&path, "Placing").unwrap();
+        let lock = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(&path)
+            .unwrap();
+        let mut state = Host::default();
+        let now = Instant::now();
+        state.queue_status("Playing".into(), now);
+        assert!(!state.try_status_write(now, |s| {
+            smiley::installation::atomic_write(&path, s.as_bytes())
+        }));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "Placing");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        drop(lock);
+        let due = now + Duration::from_millis(STATUS_RETRY_INITIAL_MS.into());
+        assert!(state.try_status_write(due, |s| {
+            smiley::installation::atomic_write(&path, s.as_bytes())
+        }));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "Playing");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn cancelled_shutdown_does_not_quit() {
