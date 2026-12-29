@@ -48,7 +48,7 @@ try {
  Open-Notes
  Wait-For { [NotesQA]::IsWindowVisible([NotesQA]::GetDlgItem($h,13)) -and ([NotesQA]::Text([NotesQA]::GetDlgItem($h,30))) -eq 'Dismiss' } 'First launch does not show notes'
  $t=[NotesQA]::Text([NotesQA]::GetDlgItem($h,13))
- if($t -notlike "*$version*" -or $t -notlike '*transient wallpaper status write failures*' -or $t -notlike '*successful atomic status write*' -or $t -like '*accepted deferred selection*'){throw "Incomplete release notes: $t"}
+ if($t -notlike "*$version*" -or $t -notlike '*silently download eligible releases*' -or $t -notlike '*painted slider rail*' -or $t -like '*transient wallpaper status write failures*'){throw "Incomplete release notes: $t"}
  if(Test-Path -LiteralPath $marker){throw 'Notes were marked seen without dismissal'}
  Close-Notes
  if(Test-Path -LiteralPath $marker){throw 'Closing the window incorrectly dismissed the notes'}

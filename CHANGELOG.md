@@ -1,5 +1,12 @@
 # Smiley release notes
 
+## 0.4.1-rc.7 (startup updates and control reliability)
+
+- Installed copies silently download eligible releases during hourly checks. The next normal start with both manager and host closed rechecks GitHub and verifies the installer before switching versions. Offline or failed verification keeps the previous version active.
+- Single-click the tray icon to open or restore Smiley. Right-click for Open, Pause or Resume, and Exit. Tray registration retries briefly while Explorer starts.
+- Click or drag the painted slider rail in Customize. Keyboard steps still work. Temporary preference write failures retry automatically.
+- Previous versions and permanent launchers remain available. This candidate is unsigned.
+
 ## 0.4.1-rc.6 (wallpaper status reliability)
 
 - Retry transient wallpaper status write failures with bounded backoff rather than leaving the library stuck on an outdated status.

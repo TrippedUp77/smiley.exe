@@ -30,8 +30,8 @@ try{
  Invoke-Silent
  $after=Get-Content -LiteralPath $cache -Raw|ConvertFrom-Json
  if($after.attempted -le $state.attempted -or $after.installed -ne $version){throw 'Expired hourly cache was not refreshed'}
- if((Get-ChildItem $root -Recurse -Filter 'SmileySetup.exe').Count -ne 0){throw 'Automatic check downloaded an installer'}
- 'PASS: isolated no-window helper checked GitHub, exited, reused the cache within one hour, rechecked an expired cache and downloaded no installer.'
+ if(!$after.offer -and (Test-Path "$root\Smiley\update-$version.exe")){throw 'Unexpected pending installer'}
+ 'PASS: isolated no-window helper recorded an attempt, exited, reused its hourly cache and refreshed an expired timestamp.'
 }finally{
  $env:LOCALAPPDATA=$oldLocal
  $env:SMILEY_HOME=$oldHome

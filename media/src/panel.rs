@@ -2,7 +2,7 @@ use super::*;
 use serde_json::{Value, json};
 use smiley::properties::{Sheet, number, range};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
-const TBM_GETPOS: u32 = WM_USER;
+pub const TBM_GETPOS: u32 = WM_USER;
 const ROWS: usize = 7;
 const FIRST: usize = 200;
 pub const BACK: usize = 41;

@@ -9,3 +9,4 @@ pub mod player;
 pub mod properties;
 #[cfg(test)]
 mod tests;
+pub mod updates;

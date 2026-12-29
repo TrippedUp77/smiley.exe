@@ -321,25 +321,46 @@ fn install() -> Result<String> {
             continue;
         }
         use std::io::Write;
-        let mut output = fs::File::create_new(&dest)?;
+        // Interrupted staging must never strand a partial file at its final name.
+        let temp = folder.join(format!(".{name}.{}.partial", std::process::id()));
+        let mut output = fs::File::create_new(&temp)?;
         if let Err(e) = output.write_all(&src).and_then(|_| output.sync_all()) {
             drop(output);
-            let _ = fs::remove_file(&dest);
+            let _ = fs::remove_file(&temp);
             return Err(e.into());
         }
         drop(output);
-        ensure!(hash_file(&dest)? == hash, "Copy failed for {name}");
+        let result = (|| -> Result<()> {
+            ensure!(hash_file(&temp)? == hash, "Copy failed for {name}");
+            // MoveFileW fails if a different installer has already created dest.
+            ensure!(
+                unsafe {
+                    windows_sys::Win32::Storage::FileSystem::MoveFileW(
+                        wide(&temp.to_string_lossy()).as_ptr(),
+                        wide(&dest.to_string_lossy()).as_ptr(),
+                    )
+                } != 0,
+                "Could not publish {name}"
+            );
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(temp);
+        }
+        result?;
+    }
+    if env::args().any(|arg| arg == "--stage-only") {
+        return Ok("Verified side-by-side update".into());
     }
     let migration = upgrade()?;
     let launcher = payload(&dir, "smiley-launcher.exe")?;
     stable_launchers(&root, &launcher, sums)?;
-    // The pointer changes only after every versioned binary and stable launcher
-    // has been verified. Existing stable link files are not rewritten.
+    ensure_start_link(link_path, &root)?;
+    // Publish the pointer only after the last fallible shortcut operation.
     smiley::installation::atomic_write(
         &root.join(smiley::installation::POINTER),
         env!("CARGO_PKG_VERSION").as_bytes(),
     )?;
-    ensure_start_link(link_path, &root)?;
     let mut migrated = 0;
     let mut skipped = 0;
     for dir in [&programs, &startup, &desktop, &taskbar] {

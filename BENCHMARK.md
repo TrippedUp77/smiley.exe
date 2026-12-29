@@ -1,3 +1,20 @@
+# RC7 and RC6 local observations
+
+Each build ran ten cycles on the same Windows desktop at 3840 × 2400 and 300% scaling. Test-Cycles.ps1 alternated the same silent MP4 and WebM excerpts. Each cycle replaced the previous player, paused and resumed the same PID, opened the manager, sampled after 1.15 seconds and closed it. The host stayed alive. The manager and video rows sample fresh processes. Memory figures are arithmetic means of the ten snapshots in MiB. Handles and threads show observed ranges.
+
+| Build | Process | Private | Working set | Handles | Threads |
+|---|---|---:|---:|---:|---:|
+| RC6 | Host | 2.09 | 12.85 | 183–184 | 6–7 |
+| RC7 | Host | 2.16 | 13.32 | 187–188 | 6–7 |
+| RC6 | Manager | 2.80 | 18.02 | 208 | 6 |
+| RC7 | Manager | 2.61 | 15.78 | 183 | 6 |
+| RC6 | Video | 82.59 | 100.51 | 673–704 | 22–28 |
+| RC7 | Video | 81.93 | 99.85 | 675–702 | 22–28 |
+
+Host handle counts went from 183 to 184 for RC6 and 187 to 188 for RC7. The new host averaged 0.07 MiB more private memory. A separate four-cycle grid scroll check ended at 8.47, 8.47, 8.50 and 8.50 MiB private. No long-term inference is warranted. Release binaries ran in an isolated profile with automatic networking disabled. Other desktop and development tasks were active. The candidate samples precede the last drag timer and download-test refinements. No speedup is claimed.
+
+## Earlier records
+
 # Smiley 0.4.0-rc.1 · Local engineering measurements
 
 These short checks inform owner validation. There is no release performance claim. The historical owner-tested TMOG snapshots of 36.9 MB for Smiley and 615 MB for Lively came from a separate 0.2.1 session. Lively was never part of the measurements below.

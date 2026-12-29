@@ -25,9 +25,11 @@ use windows_sys::{
 };
 
 const TRAY: u32 = WM_APP + 1;
+const TRAY_EVENT: u32 = WM_APP + 4;
 const CHECK: u32 = WM_APP + 2;
 const POWER: u32 = WM_APP + 3;
 const UPDATE_TIMER: usize = 8;
+const TRAY_RETRY: usize = 9;
 const UPDATE_HOUR_MS: u32 = 3_600_000;
 const STATUS_RETRY_INITIAL_MS: u32 = 250;
 const STATUS_RETRY_MAX_MS: u32 = 30_000;
@@ -60,9 +62,11 @@ fn start_silent_check() {
     if expected.canonicalize().ok().as_ref() != Some(&actual) {
         return;
     }
-    let _ = std::process::Command::new(binary("Smiley"))
-        .arg("--silent-update-check")
-        .spawn();
+    // One short-lived worker. Exiting the host cannot orphan an updater process.
+    let _ = std::thread::Builder::new().spawn(|| {
+        let _ = smiley::updates::check_silent();
+        smiley::updates::notify_manager();
+    });
 }
 
 thread_local! {
@@ -96,6 +100,12 @@ fn should_exit(message: u32, wparam: usize) -> bool {
 unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
     unsafe {
         match m {
+            // Explorer can deliver callbacks directly to this window procedure.
+            // Defer work until the host owns the message loop again.
+            TRAY => {
+                PostMessageW(h, TRAY_EVENT, a, b);
+                0
+            }
             id if id != 0 && id == TASKBAR.get() => {
                 PostMessageW(h, id, 0, 0);
                 0
@@ -145,7 +155,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
         }
     }
 }
-fn tray(h: HWND, add: bool) {
+fn tray(h: HWND, add: bool) -> bool {
     unsafe {
         let mut icon = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as _,
@@ -158,7 +168,16 @@ fn tray(h: HWND, add: bool) {
         };
         let label = wide("smiley.exe  •  Wallpaper controls");
         icon.szTip[..label.len()].copy_from_slice(&label);
-        Shell_NotifyIconW(if add { NIM_ADD } else { NIM_DELETE }, &icon);
+        Shell_NotifyIconW(if add { NIM_ADD } else { NIM_DELETE }, &icon) != 0
+            || (add && Shell_NotifyIconW(NIM_MODIFY, &icon) != 0)
+    }
+}
+fn register_tray(h: HWND, attempt: u32) {
+    unsafe {
+        KillTimer(h, TRAY_RETRY);
+        if !tray(h, true) && attempt < 6 {
+            SetTimer(h, TRAY_RETRY, 250 << attempt, None);
+        }
     }
 }
 fn menu(h: HWND, paused: bool) {
@@ -541,7 +560,7 @@ fn fullscreen(r: RECT) -> bool {
             && a.bottom >= r.bottom
     }
 }
-fn run() -> Result<()> {
+fn run(startup: smiley::updates::Startup) -> Result<()> {
     unsafe {
         SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let name = class_name();
@@ -549,6 +568,7 @@ fn run() -> Result<()> {
         if lock.is_null() || GetLastError() == ERROR_ALREADY_EXISTS {
             return Ok(());
         }
+        drop(startup);
         let wc = WNDCLASSW {
             lpfnWndProc: Some(proc),
             lpszClassName: name.as_ptr(),
@@ -604,7 +624,8 @@ fn run() -> Result<()> {
             dwFlags: RIDEV_INPUTSINK,
             hwndTarget: h,
         };
-        tray(h, true);
+        let mut tray_attempt = 0;
+        register_tray(h, tray_attempt);
         start_silent_check();
         SetTimer(h, UPDATE_TIMER, UPDATE_HOUR_MS, None);
         let mut state = Host::default();
@@ -724,19 +745,24 @@ fn run() -> Result<()> {
                         }
                         tick = true
                     }
-                    TRAY => match m.lParam as u32 {
-                        WM_LBUTTONDBLCLK => open_ui(),
-                        WM_RBUTTONUP => menu(h, state.manual),
+                    TRAY_EVENT => match m.lParam as u32 & 0xffff {
+                        WM_LBUTTONUP | WM_LBUTTONDBLCLK | NIN_SELECT => open_ui(),
+                        WM_RBUTTONUP | WM_CONTEXTMENU => menu(h, state.manual),
                         _ => {}
                     },
                     WM_INPUT => {
                         state.input(m.lParam);
                         DispatchMessageW(&m);
                     }
+                    WM_TIMER if m.wParam == TRAY_RETRY => {
+                        tray_attempt += 1;
+                        register_tray(h, tray_attempt);
+                    }
                     WM_TIMER if m.wParam == UPDATE_TIMER => start_silent_check(),
                     CHECK | WM_TIMER => tick = true,
                     x if x == restart => {
-                        tray(h, true);
+                        tray_attempt = 0;
+                        register_tray(h, tray_attempt);
                         state.shell_requested = false;
                         state.failures = 0;
                         state.retry = None;
@@ -752,6 +778,7 @@ fn run() -> Result<()> {
         KillTimer(h, UPDATE_TIMER);
         state.stop();
         state.report("Offline".into());
+        KillTimer(h, TRAY_RETRY);
         tray(h, false);
         UnhookWinEvent(hook);
         if !reorder_hook.is_null() {
@@ -765,8 +792,10 @@ fn run() -> Result<()> {
     }
 }
 fn main() {
-    let result = smiley::installation::forward_if_redirected("smiley-host.exe")
-        .and_then(|redirected| if redirected { Ok(()) } else { run() });
+    let result = smiley::updates::begin("smiley-host.exe").and_then(|guard| match guard {
+        Some(g) => run(g),
+        None => Ok(()),
+    });
     if let Err(e) = result {
         let _ = write_status(&format!("{e:#}"));
     }

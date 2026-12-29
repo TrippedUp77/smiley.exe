@@ -34,8 +34,7 @@ use console::*;
 use panel::*;
 #[path = "../pin_identity.rs"]
 mod pin_identity;
-#[path = "../updates.rs"]
-mod updates;
+use smiley::updates;
 enum UpdateResult {
     Checked(Option<updates::Release>),
     Downloaded(updates::Staged),
@@ -962,7 +961,7 @@ The manager and wallpaper host will close, the new version will be installed sep
         if let Some(release) = self.update_release.clone() {
             if !ask(h,&format!("Smiley {} is available.
 
-Download and verify the official GitHub installer ({:.1} MiB)? Nothing will be installed until you confirm.",release.version(),release.size as f64/1048576.0)){return Ok(());}
+Download and verify the official GitHub installer ({:.1} MiB)? Manual installation requires confirmation. Automatic updates are applied on a future cold start.",release.version(),release.size as f64/1048576.0)){return Ok(());}
             let (tx, rx) = channel();
             self.update_job = Some(rx);
             self.update_manual = true;
@@ -1370,8 +1369,8 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
             }
             WM_HSCROLL if b != 0 => {
                 let id = GetDlgCtrlID(b as _);
-                if (200..=206).contains(&id) {
-                    PostMessageW(h, WM_APP + 19, id as _, 0);
+                if (200..=206).contains(&id) && child(h, id as _) == b as HWND {
+                    PostMessageW(h, WM_APP + 19, id as _, b);
                 }
                 0
             }
@@ -1419,8 +1418,22 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
                 0
             }
             x if x == WM_APP + 19 => {
+                if b != 0 && child(h, a) != b as HWND {
+                    return 0;
+                }
                 ui(|u| {
-                    if let Err(e) = u.command(h, a) {
+                    let result = u.command(h, a);
+                    if b != 0 {
+                        let transient = result
+                            .as_ref()
+                            .err()
+                            .and_then(|e| e.downcast_ref::<std::io::Error>())
+                            .is_some_and(|e| matches!(e.raw_os_error(), Some(5 | 32 | 33)));
+                        if retry_slider(b as HWND, transient) {
+                            return;
+                        }
+                    }
+                    if let Err(e) = result {
                         alert(h, &format!("{e:#}"))
                     }
                 });
@@ -1464,9 +1477,6 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
     }
 }
 fn main() -> Result<()> {
-    if smiley::installation::forward_if_redirected("Smiley.exe")? {
-        return Ok(());
-    }
     if std::env::args().nth(1).as_deref() == Some("--silent-update-check") {
         if updates::installed() {
             let _ = updates::check_silent();
@@ -1474,6 +1484,9 @@ fn main() -> Result<()> {
         }
         return Ok(());
     }
+    let Some(startup) = updates::begin("Smiley.exe")? else {
+        return Ok(());
+    };
     if smiley::installation::stable_manager().is_some() {
         let _ = pin_identity::process_identity();
     }
@@ -1495,7 +1508,9 @@ fn main() -> Result<()> {
         let confirm = std::env::args().nth(1).as_deref() == Some("--confirm-exit");
         let lock = windows_sys::Win32::System::Threading::CreateMutexW(null(), 0, name);
         ensure!(!lock.is_null(), "Cannot reserve the library window");
-        if GetLastError() == ERROR_ALREADY_EXISTS || !FindWindowW(name, null()).is_null() {
+        let existing = GetLastError() == ERROR_ALREADY_EXISTS;
+        drop(startup);
+        if existing || !FindWindowW(name, null()).is_null() {
             for _ in 0..80 {
                 if !FindWindowW(name, null()).is_null() {
                     show_library(confirm);
@@ -1685,9 +1700,9 @@ mod release_note_tests {
     #[test]
     fn current_release_notes_are_bundled_and_scoped() {
         let notes = release_notes(CHANGELOG, VERSION).expect("Missing current release notes");
-        assert!(notes.contains("transient wallpaper status write failures"));
-        assert!(notes.contains("successful atomic status write"));
-        assert!(notes.contains("Healthy idle operation adds no polling"));
+        assert!(notes.contains("silently download eligible releases"));
+        assert!(notes.contains("painted slider rail"));
+        assert!(notes.contains("Single-click the tray icon"));
         assert!(!notes.contains("accepted deferred selection"));
     }
 

@@ -1,11 +1,11 @@
 //! Native HTTPS updater with shared, hourly, rate-limited release checks.
-use anyhow::{Context, Result, ensure};
-use serde_json::Value;
-use smiley::{
+use crate::{
     control::{QUIT, host, send},
     desktop::wide,
     library::hash_file,
 };
+use anyhow::{Context, Result, ensure};
+use serde_json::Value;
 use std::{
     ffi::c_void,
     fs::{self, OpenOptions},
@@ -22,6 +22,8 @@ use windows_sys::Win32::{
     UI::WindowsAndMessaging::GetWindowThreadProcessId,
 };
 
+mod startup;
+pub use startup::{Startup, begin};
 const OWNER: &str = "TrippedUp77";
 const REPO: &str = "smiley.exe";
 const MAX_META: u64 = 2 * 1024 * 1024;
@@ -304,7 +306,7 @@ fn parse_cache(bytes: &[u8], installed: &str) -> Option<Cached> {
     Some(Cached { at, offer })
 }
 fn read_cache() -> Option<Cached> {
-    let path = smiley::library::home().join(CACHE_FILE);
+    let path = crate::library::home().join(CACHE_FILE);
     if fs::metadata(&path).ok()?.len() > 4096 {
         return None;
     }
@@ -318,7 +320,7 @@ pub fn cached() -> Option<Release> {
 fn write_cache(at: u64, release: Option<&Release>) -> Result<()> {
     let offer = release.map(|r| serde_json::json!({"tag":r.tag,"size":r.size,"sha256":r.digest}));
     let json = serde_json::json!({"installed":VERSION,"attempted":at,"offer":offer});
-    smiley::library::save(CACHE_FILE, &serde_json::to_vec(&json)?)
+    crate::library::save(CACHE_FILE, &serde_json::to_vec(&json)?)
 }
 struct CheckLock(HANDLE);
 impl Drop for CheckLock {
@@ -330,8 +332,11 @@ impl Drop for CheckLock {
     }
 }
 fn lock_check(wait: u32) -> Result<Option<CheckLock>> {
+    lock_named(r"Local\Smiley.UpdateCheck.1", wait)
+}
+fn lock_named(name: &str, wait: u32) -> Result<Option<CheckLock>> {
     use windows_sys::Win32::{Foundation::WAIT_ABANDONED_0, System::Threading::CreateMutexW};
-    let mutex = unsafe { CreateMutexW(null(), 0, wide(r"Local\Smiley.UpdateCheck.1").as_ptr()) };
+    let mutex = unsafe { CreateMutexW(null(), 0, wide(name).as_ptr()) };
     ensure!(!mutex.is_null(), "Cannot reserve update check");
     let r = unsafe { WaitForSingleObject(mutex, wait) };
     if r == WAIT_OBJECT_0 || r == WAIT_ABANDONED_0 {
@@ -362,6 +367,9 @@ fn scheduled_check(manual: bool) -> Result<Option<Release>> {
     write_cache(now, None)?;
     let offer = check_version(VERSION)?;
     write_cache(now, offer.as_ref())?;
+    if !manual && let Err(e) = startup::stage(offer.as_ref()) {
+        let _ = crate::library::save("update-error.txt", format!("{e:#}").as_bytes());
+    }
     Ok(offer)
 }
 pub fn check() -> Result<Option<Release>> {
@@ -373,7 +381,7 @@ pub fn check_silent() -> Result<Option<Release>> {
 pub fn notify_manager() {
     use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
     unsafe {
-        let h = FindWindowW(smiley::control::ui_name().as_ptr(), null());
+        let h = FindWindowW(crate::control::ui_name().as_ptr(), null());
         if !h.is_null() {
             PostMessageW(h, CACHE_CHANGED, 0, 0);
         }
@@ -414,6 +422,9 @@ fn check_version(installed: &str) -> Result<Option<Release>> {
     select_release(&bytes, installed)
 }
 pub fn installed() -> bool {
+    installed_role("Smiley.exe")
+}
+fn installed_role(name: &str) -> bool {
     if std::env::var_os("SMILEY_HOME").is_some() {
         return false;
     }
@@ -424,7 +435,7 @@ pub fn installed() -> bool {
         .join("Programs")
         .join("Smiley")
         .join(VERSION)
-        .join("Smiley.exe");
+        .join(name);
     std::env::current_exe()
         .ok()
         .and_then(|p| p.canonicalize().ok())
@@ -495,12 +506,14 @@ impl Drop for HostWait {
     }
 }
 pub struct Pending {
+    _guard: Startup,
     stage: Staged,
     host: Option<HostWait>,
 }
 impl Pending {
     pub fn prepare(stage: Staged) -> Result<Self> {
         stage.verify()?;
+        let guard = Startup::reserve()?;
         let h = host();
         let handle = if h.is_null() {
             None
@@ -517,11 +530,26 @@ impl Pending {
             Some(handle)
         };
         Ok(Self {
+            _guard: guard,
             stage,
             host: handle,
         })
     }
     pub fn run(self) -> Result<()> {
+        let result = self.finish();
+        if result.is_err() {
+            if self.host.is_some() && host().is_null() {
+                let _ = Command::new(crate::library::binary("smiley-host"))
+                    .arg("--run-this-version")
+                    .spawn();
+            }
+            let _ = Command::new(crate::library::binary("Smiley"))
+                .arg("--run-this-version")
+                .spawn();
+        }
+        result
+    }
+    fn finish(&self) -> Result<()> {
         if let Some(h) = &self.host {
             ensure!(
                 unsafe { WaitForSingleObject(h.0, 15000) } == WAIT_OBJECT_0,
@@ -532,26 +560,19 @@ impl Pending {
             host().is_null(),
             "Wallpaper host is still running. No update installed."
         );
-        self.stage.verify()?;
-        let status = Command::new(&self.stage.path).arg("--quiet").status()?;
-        ensure!(
-            status.success(),
-            "Setup returned an error. Your previous installation remains available."
-        );
-        let folder =
-            PathBuf::from(std::env::var_os("LOCALAPPDATA").context("Missing local app data")?)
-                .join("Programs")
-                .join("Smiley")
-                .join(self.stage.release.version());
-        ensure!(
-            folder.join("Smiley.exe").is_file(),
-            "New manager was not installed"
-        );
-        if self.host.is_some() {
-            Command::new(folder.join("smiley-host.exe")).spawn()?;
-        }
-        Command::new(folder.join("Smiley.exe")).spawn()?;
-        Ok(())
+        startup::activate(
+            &crate::installation::root()?,
+            VERSION,
+            &self.stage.path,
+            &self.stage.release,
+            |folder| {
+                Command::new(folder.join("Smiley.exe")).spawn()?;
+                if self.host.is_some() {
+                    Command::new(folder.join("smiley-host.exe")).spawn()?;
+                }
+                Ok(())
+            },
+        )
     }
 }
 #[cfg(test)]

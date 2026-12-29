@@ -171,8 +171,12 @@ impl Sheet {
     pub fn set(&mut self, key: &str, v: Value) -> Result<()> {
         let p = &self.fields[key];
         ensure!(valid(p, &v), "Invalid value for {key}");
-        self.values[key] = v;
-        self.commit(0)
+        let previous = std::mem::replace(&mut self.values[key], v);
+        if let Err(e) = self.commit(0) {
+            self.values[key] = previous;
+            return Err(e);
+        }
+        Ok(())
     }
     pub fn press(&self, key: &str) -> Result<()> {
         ensure!(self.fields[key]["type"] == "button", "Unknown action");

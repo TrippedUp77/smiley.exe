@@ -2,27 +2,24 @@
 
 **Because it makes you smile.**
 
-Windows 11 x64 · 0.4.1-rc.6 · Native Rust and Win32
+Windows 11 x64 · 0.4.1-rc.7 · Native Rust and Win32
 
 A lightweight, retro-styled wallpaper engine written in native Rust for Windows 11. The library and host use Win32; native executable wallpapers, still images and video do not require a browser engine. Compatible HTML/WebGL packages use WebView2 only when needed.
 
 **Trust & transparency:** [Privacy policy](PRIVACY.md) | [Security policy and private vulnerability reporting](SECURITY.md)
 
-## Download Smiley
+## Local candidate
 
-**[⬇ Download SmileySetup.exe (Windows 11 x64)](https://github.com/TrippedUp77/smiley.exe/releases/download/v0.4.1-rc.6/SmileySetup.exe)**
+This unsigned candidate is for owner validation. It has not been published. The standalone installer, portable ZIP, source ZIP and checksum manifest are produced together. See [validation](AFTER-ACTION.md) and [compatibility](COMPATIBILITY.md).
 
-[Release notes and all downloads](https://github.com/TrippedUp77/smiley.exe/releases/tag/v0.4.1-rc.6) | [Portable ZIP](https://github.com/TrippedUp77/smiley.exe/releases/download/v0.4.1-rc.6/Smiley-win64.zip) | [SHA-256 checksums](https://github.com/TrippedUp77/smiley.exe/releases/download/v0.4.1-rc.6/SHA256SUMS.txt)
-
-**Pre-release:** 0.4.1 RC5 is a release candidate, not a production-certified or fully compatible replacement for LivelyWallpaper. The installer is unsigned. Upgrade by exiting older Smiley versions and running the installer; existing data and recognised shortcuts are retained. See [compatibility](COMPATIBILITY.md), [benchmarks](BENCHMARK.md) and [validation](AFTER-ACTION.md) for measured results and current limitations.
 ## Install and play
 
-1. Exit any older Smiley host first. Run the standalone **SmileySetup.exe** or extract all of Smiley-win64.zip and run the setup inside it. The unsigned per-user installer puts the app under `%LOCALAPPDATA%\Programs\Smiley\0.4.1-rc.6` and creates a permanent launcher. Existing recognized Smiley shortcuts migrate to the permanent path. Portable and installed copies share the same user data by default. For portable use, run **Smiley.exe** in the extracted folder. Keep the other files beside it.
+1. Exit any older Smiley host first. Run the standalone **SmileySetup.exe** or extract all of Smiley-win64.zip and run the setup inside it. The unsigned per-user installer puts the app under `%LOCALAPPDATA%\Programs\Smiley\0.4.1-rc.7` and creates a permanent launcher. Existing recognized Smiley shortcuts migrate to the permanent path. Portable and installed copies share the same user data by default. For portable use, run **Smiley.exe** in the extracted folder. Keep the other files beside it.
 2. Open **Smiley** from Start. The first normal library launch of this release displays local patch notes; choose Dismiss (or Esc) to continue. Smiley remembers dismissal for this version. With no existing Smiley data folder, Setup or first GUI launch checks for a Stillwater library, stages a copy, verifies each package and commits the copy only if the destination is still absent. Both versions use their own data. An existing Smiley folder is always retained. Close the older host before playing here so only one engine receives input.
 3. To add content, use **Import Lively library**, **Add folder** or **Add file**. You can also drop files onto the library. Review the preview, then choose **Copy to library**. Import keeps source files in place and launches nothing. Use **Diagnostics** for the latest report.
 4. Select a card and display, then choose **Apply wallpaper**. Check the full path, arguments and fingerprint before trusting a web or native package. Native programs run with your user permissions. Only approve sources you trust. Files are checked again on launch.
 5. Select **Customize** for a wallpaper that exposes controls. Changes save automatically for that package. Active players receive them immediately. Use **Reset to defaults** to apply the packaged defaults. Buttons send one-time actions while playing. Video Brightness and Saturation range from 0 to 200%. Both start at 100%. Video speed and volume depend on what Windows detects after first playback. Reopen Customize to see the detected capabilities.
-6. Closing the library leaves playback running. Double-click the tray smiley to reopen the library. Right-click the tray smiley for **Open Smiley**, **Pause** or **Resume**, and **Exit**. Exit uses the same prompt as SHUTDOWN. **SHUTDOWN** opens a confirmation with Cancel focused. Confirming closes the library, host and managed player. Windows stays running. **Resume** can restart the saved selection when the host is offline.
+6. Closing the library leaves playback running. Click the tray smiley to reopen the library. Right-click the tray smiley for **Open Smiley**, **Pause** or **Resume**, and **Exit**. Exit uses the same prompt as SHUTDOWN. **SHUTDOWN** opens a confirmation with Cancel focused. Confirming closes the library, host and managed player. Windows stays running. **Resume** can restart the saved selection when the host is offline.
 
 ## Find and organize
 
@@ -86,14 +83,16 @@ cargo fetch --locked
 .\Build.ps1 -Offline
 ```
 
-Build outputs are under `dist\0.4.0-rc.2`. Integration scripts need local fixtures and an interactive Windows desktop. No wallpapers are bundled. Build.ps1 runs formatting, Clippy and release library tests, builds the seven executables and packages the loader, icon, notices, checksums, documentation and source. The release archives omit wallpapers, profiles, traces and toolchain files. The original icon renderer is in assets/icon.rs. Windows resources use assets/Smiley.ico and assets/resources.rs.
+Build outputs are under `dist\0.4.1-rc.7`. Integration scripts need local fixtures and an interactive Windows desktop. No wallpapers are bundled. Build.ps1 runs formatting, Clippy and release library tests, builds the eight executables and packages the loader, icon, notices, checksums, documentation and source. The release archives omit wallpapers, profiles, traces and toolchain files. The original icon renderer is in assets/icon.rs. Windows resources use assets/Smiley.ico and assets/resources.rs.
 
 
-## Updating Smiley (0.4.1 updater candidate)
+## Updating Smiley
 
-Installed copies can use **Check for updates**. Installed copies check silently on startup and at most once per hour while the manager or tray host is running. The host launches the existing manager executable briefly in no-window check-only mode; a shared timestamp and lock prevent duplicate requests. No popup, notification, automatic download or permanent updater service. The manager shows Update available! when a newer release is found. Offline checks wait until the next hour. Stable builds receive stable releases; prerelease builds may receive newer RCs. Select **Update available!** to download, then **Install update** to confirm the upgrade. The official GitHub release must have an uploaded SmileySetup.exe with a valid SHA-256 digest; the updater checks the size and digest before installation. HTTPS and the published digest are integrity checks, not independent code-signing attestation. If download or verification fails, the current installation stays unchanged. Portable and isolated test installations do not auto-update.
+Installed copies check silently at startup and hourly while running. Manager and host share one check timestamp and lock. A silent check can download an eligible official installer and verify its length and SHA-256 in the background. Stable builds accept stable releases. Release candidates also accept newer RCs.
 
-The manager shuts down the host gracefully and waits for its exit before setup. Versions are installed side-by-side; imported wallpapers, customisations, and user preferences are preserved. If a new version has problems, close it and run the previous version's Smiley.exe from its versioned folder. Users of RC2 must download this version's installer once before receiving in-app update offers.
+Automatic installation occurs only on a normal launch after the manager and host have both exited. Closing just the library leaves the host running. Smiley requests current GitHub release metadata again for a pending installer. It allows 2.5 seconds for that confirmation. Slow or offline connections keep the current version active. Verified updates install in a separate folder. The existing permanent launchers and links remain in place. The first normal manager launch shows the new version's notes until dismissed. Automatic failures are recorded in update-error.txt in the data folder.
+
+You can still use **Check for updates** and confirm an immediate installation manually. That path deliberately shuts down playback and restores it after the update. Portable and isolated copies skip automatic updates. RC6 needs its existing manual upgrade once to receive the new behavior. HTTPS and checksums provide integrity checks. The installer is unsigned.
 
 ## Permanent shortcuts and taskbar pins
 

@@ -1,6 +1,6 @@
 param([string]$Bin="$PSScriptRoot\target\release")
 $ErrorActionPreference='Stop'
-$env:SMILEY_HOME="$PSScriptRoot\lab\data"
+$env:SMILEY_HOME=(New-Item -ItemType Directory "$PSScriptRoot\lab\tray-$([guid]::NewGuid())").FullName
 $c="$Bin\smileyctl.exe"
 if((& $c status) -notmatch '^host=0x0 '){throw 'Lab busy'}
 Add-Type @'
@@ -31,7 +31,7 @@ function Send-Probe($h,$m,$w,$l){
  if($h -eq [intptr]::Zero -or ![TrayProbe]::PostMessageW($h,$m,$w,$l)){throw "Message failed $m"}
 }
 function Invoke-TrayMenu($key){
- Send-Probe $hw 32769 1 517
+ [void][TrayProbe]::SendMessageW($hw,32769,1,517)
  Start-Sleep -Milliseconds 320
  $popup=[TrayProbe]::Popup($hw)
  if($popup -eq [intptr]::Zero){throw 'No matching menu'}
@@ -44,13 +44,23 @@ function Test-ExitPrompt {
  if(![TrayProbe]::IsWindowVisible([TrayProbe]::GetDlgItem((Get-LibraryWindow),46))){throw "Exit did not prompt. $(& $c status)"}
 }
 $cfg="$env:SMILEY_HOME\settings.json"
-$orig=[IO.File]::ReadAllBytes($cfg)
+$msg=& $c import "$PSScriptRoot\lab\loop-test\no_signal.webm"
+if($msg -notmatch '([a-f0-9]{64})'){throw 'No fixture'}
+$id=$Matches[1]
+$v=(Get-Item "$Bin\Smiley.exe").VersionInfo.ProductVersion
+Set-Content "$env:SMILEY_HOME\release-notes-$v.seen" $v -NoNewline
 try{
- & $c select (Get-Item "$env:SMILEY_HOME\library\d934f*").Name --always
+ & $c select $id --always
  Start-Sleep -Seconds 3
  $hw=[TrayProbe]::FindWindow('Smiley.Host.1.Lab',0)
  if((& $c status) -notmatch 'Playing .*pid (\d+)'){throw 'No player'}
  $player=Get-Process -Id ([int]$Matches[1])
+ [void][TrayProbe]::SendMessageW($hw,536,4,0)
+ Start-Sleep -Milliseconds 560
+ if((& $c status) -notmatch "Paused"){throw 'Simulated suspend failed'}
+ [void][TrayProbe]::SendMessageW($hw,536,18,0)
+ Start-Sleep -Milliseconds 560
+ if((& $c status) -notmatch "Playing" -or $player.HasExited){throw 'Simulated resume failed'}
  Invoke-TrayMenu 112
  if((& $c status) -notmatch "Paused"){throw "Tray pause failed"}
  Invoke-TrayMenu 114
@@ -73,8 +83,8 @@ try{
  Send-Probe ([TrayProbe]::GetDlgItem($ui,40)) 245 0 0
  Start-Sleep -Milliseconds 500
  Send-Probe $hw ([TrayProbe]::RegisterWindowMessage('TaskbarCreated')) 0 0
- Send-Probe $hw 32769 1 515
- Send-Probe $hw 32769 1 515
+ Send-Probe $hw 32769 1 514
+ Send-Probe $hw 32769 1 514
  Start-Sleep -Seconds 1
  if((Get-LibraryWindow) -ne $ui -or $player.HasExited){throw 'Duplicate or restarted'}
  Test-ExitPrompt
@@ -84,5 +94,5 @@ try{
  'Open, Exit, Cancel, minimize, close, hidden Exit, reopen and cleanup passed'
 }finally{
  if((& $c status) -notmatch '^host=0x0 '){[void][TrayProbe]::PostMessageW($hw,31,0,0); & $c quit; Start-Sleep -Seconds 1}
- [IO.File]::WriteAllBytes($cfg,$orig)
+ if((Get-Content $cfg -Raw|ConvertFrom-Json).selected -ne $id){throw "Lost selection"}
 }

@@ -1,9 +1,12 @@
 use super::*;
 use std::cell::Cell;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, IsWindowEnabled, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    GetCapture, GetFocus, IsWindowEnabled, ReleaseCapture, SetCapture, TME_LEAVE, TRACKMOUSEEVENT,
+    TrackMouseEvent,
 };
 thread_local! {
+ static PREVIEW:Cell<Option<std::time::Instant>>=const{Cell::new(None)};
+ static DRAG:Cell<Option<(HWND,i32)>>=const{Cell::new(None)};
  static HOT:Cell<HWND>=const{Cell::new(null_mut())};
 }
 pub fn hot(h: HWND) -> bool {
@@ -118,14 +121,17 @@ fn field(h: HWND, kind: usize, dc: HDC) {
                 );
             }
         } else {
-            let mut thumb = RECT::default();
-            SendMessageW(h, TBM_GETTHUMBRECT, 0, &mut thumb as *mut _ as _);
-            let center = (thumb.left + thumb.right) / 2;
+            let rail = Rail::new(
+                r.right,
+                r.bottom,
+                SendMessageW(h, TBM_GETRANGEMAX, 0, 0) as i32,
+            );
+            let center = rail.pixel(SendMessageW(h, TBM_GETPOS, 0, 0) as i32);
             let y = r.bottom / 2;
-            fill(dc, rect_xy(s(6), y - s(2), r.right - s(12), s(4)), LINE);
+            fill(dc, rect_xy(rail.start, y - s(2), rail.span, s(4)), LINE);
             fill(
                 dc,
-                rect_xy(s(6), y - s(2), (center - s(6)).max(0), s(4)),
+                rect_xy(rail.start, y - s(2), (center - rail.start).max(0), s(4)),
                 LAVENDER,
             );
             fill(
@@ -139,6 +145,130 @@ fn field(h: HWND, kind: usize, dc: HDC) {
         }
     }
 }
+// The painted rail is centered in the client rectangle. Native hit testing
+// instead uses the themed channel and pages outside its thumb.
+struct Rail {
+    start: i32,
+    span: i32,
+    max: i32,
+}
+impl Rail {
+    fn new(w: i32, h: i32, max: i32) -> Self {
+        let start = (h * 6 + 14) / 28;
+        Self {
+            start,
+            span: (w - start * 2).max(1),
+            max: max.max(1),
+        }
+    }
+    fn pixel(&self, pos: i32) -> i32 {
+        self.start
+            + ((pos as i64 * self.span as i64 + self.max as i64 / 2) / self.max as i64) as i32
+    }
+    fn value(&self, x: i32) -> i32 {
+        (((x - self.start).clamp(0, self.span) as i64 * self.max as i64 + self.span as i64 / 2)
+            / self.span as i64) as i32
+    }
+}
+const RETRY_SLIDER: usize = 0x534d;
+const PREVIEW_SLIDER: usize = 0x534e;
+pub fn retry_slider(h: HWND, failed: bool) -> bool {
+    unsafe {
+        let key = w!("Smiley.SliderRetry");
+        let count = GetPropW(h, key) as usize;
+        if failed
+            && count < 5
+            && SetPropW(h, key, (count + 1) as _) != 0
+            && SetTimer(h, RETRY_SLIDER, 30 << count, None) != 0
+        {
+            return true;
+        }
+        if count != 0 {
+            KillTimer(h, RETRY_SLIDER);
+            RemovePropW(h, key);
+        }
+        false
+    }
+}
+fn slider_pointer(h: HWND, m: u32, b: isize) -> bool {
+    unsafe {
+        if matches!(m, WM_CAPTURECHANGED | WM_CANCELMODE | WM_NCDESTROY) {
+            if DRAG.get().is_some_and(|(owner, _)| owner == h) {
+                DRAG.set(None);
+                KillTimer(h, PREVIEW_SLIDER);
+                if m != WM_NCDESTROY {
+                    SendMessageW(GetParent(h), WM_HSCROLL, TB_ENDTRACK as _, h as _);
+                }
+                if GetCapture() == h {
+                    ReleaseCapture();
+                }
+            }
+            return false;
+        }
+        let down = matches!(m, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK);
+        if !down && !matches!(m, WM_MOUSEMOVE | WM_LBUTTONUP) {
+            return false;
+        }
+        let mut r = RECT::default();
+        let offset = if down {
+            0
+        } else if let Some((owner, offset)) = DRAG.get()
+            && owner == h
+            && GetCapture() == h
+        {
+            offset
+        } else {
+            return false;
+        };
+        if GetClientRect(h, &mut r) == 0 || IsWindowEnabled(h) == 0 {
+            return false;
+        }
+        let rail = Rail::new(
+            r.right,
+            r.bottom,
+            SendMessageW(h, TBM_GETRANGEMAX, 0, 0) as i32,
+        );
+        let pos = SendMessageW(h, TBM_GETPOS, 0, 0) as i32;
+        let x = b as i16 as i32;
+        if down {
+            SetFocus(h);
+            PREVIEW.set(None);
+            SetCapture(h);
+            if GetCapture() != h {
+                return true;
+            }
+            let delta = x - rail.pixel(pos);
+            let grab = delta.abs() <= rail.start && pos > 0 && pos < rail.max;
+            DRAG.set(Some((h, if grab { delta } else { 0 })));
+            if grab {
+                return true;
+            }
+        }
+        let value = rail.value(x - offset);
+        if value != pos && x - offset != rail.pixel(pos) {
+            SendMessageW(h, TBM_SETPOS, 1, value as _);
+            // Keep the thumb responsive between write-through preference commits.
+            let now = std::time::Instant::now();
+            if PREVIEW
+                .get()
+                .is_none_or(|last| now.duration_since(last).as_millis() >= 24)
+            {
+                KillTimer(h, PREVIEW_SLIDER);
+                PREVIEW.set(Some(now));
+                SendMessageW(GetParent(h), WM_HSCROLL, TB_THUMBTRACK as _, h as _);
+            } else {
+                SetTimer(h, PREVIEW_SLIDER, 24, None);
+            }
+        }
+        if m == WM_LBUTTONUP {
+            KillTimer(h, PREVIEW_SLIDER);
+            DRAG.set(None);
+            ReleaseCapture();
+            SendMessageW(GetParent(h), WM_HSCROLL, TB_ENDTRACK as _, h as _);
+        }
+        true
+    }
+}
 unsafe extern "system" fn watch(
     h: HWND,
     m: u32,
@@ -148,6 +278,24 @@ unsafe extern "system" fn watch(
     kind: usize,
 ) -> isize {
     unsafe {
+        if kind == 2 && m == WM_TIMER && a == PREVIEW_SLIDER {
+            KillTimer(h, PREVIEW_SLIDER);
+            if GetCapture() == h {
+                PREVIEW.set(Some(std::time::Instant::now()));
+                SendMessageW(GetParent(h), WM_HSCROLL, TB_THUMBTRACK as _, h as _);
+            }
+            return 0;
+        }
+        if kind == 2 && m == WM_TIMER && a == RETRY_SLIDER {
+            KillTimer(h, RETRY_SLIDER);
+            if !GetPropW(h, w!("Smiley.SliderRetry")).is_null() {
+                SendMessageW(GetParent(h), WM_HSCROLL, TB_ENDTRACK as _, h as _);
+            }
+            return 0;
+        }
+        if kind == 2 && (m != WM_MOUSEMOVE || a & 1 != 0) && slider_pointer(h, m, b) {
+            return 0;
+        }
         if m == WM_NCDESTROY {
             if hot(h) {
                 HOT.set(null_mut());
@@ -211,5 +359,29 @@ pub fn skin(h: HWND) {
         };
         SetWindowTheme(h, w!("DarkMode_Explorer"), null());
         SetWindowSubclass(h, Some(watch), 1, kind);
+    }
+}
+
+#[cfg(test)]
+mod slider_tests {
+    use super::*;
+    #[test]
+    fn scaled_rail_and_signed_drag_coordinates() {
+        for dpi in [96, 144, 288] {
+            for max in [7, 100, 200, 1000000] {
+                let rail = Rail::new(393 * dpi / 96, 28 * dpi / 96, max);
+                assert_eq!(rail.value(-200), 0);
+                assert_eq!(rail.value(5000), max);
+                for x in rail.start..=rail.start + rail.span {
+                    let value = rail.value(x);
+                    assert!(value <= max && value >= 0);
+                    if max >= rail.span {
+                        assert_eq!(rail.pixel(value), x)
+                    } else {
+                        assert_eq!(rail.value(rail.pixel(value)), value)
+                    }
+                }
+            }
+        }
     }
 }

@@ -91,14 +91,16 @@ pub fn save(name: &str, bytes: &[u8]) -> Result<()> {
     let tmp = home().join(format!("{}.{}.tmp", name, std::process::id()));
     fs::write(&tmp, bytes)?;
     unsafe {
-        ensure!(
-            MoveFileExW(
-                wide(tmp.to_str().context("Path")?).as_ptr(),
-                wide(home().join(name).to_str().context("Path")?).as_ptr(),
-                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH
-            ) != 0,
-            "Cannot write {name}"
-        )
+        if MoveFileExW(
+            wide(tmp.to_str().context("Path")?).as_ptr(),
+            wide(home().join(name).to_str().context("Path")?).as_ptr(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+        ) == 0
+        {
+            let reason = std::io::Error::last_os_error();
+            let _ = fs::remove_file(tmp);
+            return Err(reason).with_context(|| format!("Cannot write {name}"));
+        }
     }
     Ok(())
 }
