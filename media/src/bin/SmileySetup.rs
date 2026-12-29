@@ -298,6 +298,8 @@ fn install() -> Result<String> {
         "CHANGELOG.md",
         "COMPATIBILITY.md",
         "AFTER-ACTION.md",
+        "PRIVACY.md",
+        "SECURITY.md",
         "SHA256SUMS.txt",
     ] {
         let src = payload(&dir, name)?;

@@ -34,6 +34,8 @@ fn main() {
             "CHANGELOG.md",
             "COMPATIBILITY.md",
             "AFTER-ACTION.md",
+            "PRIVACY.md",
+            "SECURITY.md",
             "SHA256SUMS.txt",
         ] {
             let file = std::path::Path::new(&root).join(name);

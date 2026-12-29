@@ -1,5 +1,12 @@
 # Smiley release notes
 
+## 0.4.1-rc.5 (wallpaper switch feedback)
+
+- Restore the XD mascot reaction after a confirmed wallpaper switch even when a validated selection is deliberately deferred by Pause when covered, Stop player when covered or manual pause.
+- The host distinguishes an accepted deferred selection from confirmed playing status; deferred acknowledgement does not launch the player or imply a successful renderer start. Playback error and paused status remain accurate.
+- Duplicate applies, stale or repeated acknowledgements, failed validation and tampered packages do not trigger extra celebrations. The existing animation duration, reduced-motion behavior and idle polling are unchanged.
+- Validation: isolated native host tests reproduced missing paused acknowledgements on RC4 and confirmed the fix. Actual manager icon sampling verified both deferred and playing reactions and return to the resting logo. Physical desktop acceptance remains separate.
+
 ## 0.4.1-rc.4 (lifecycle reliability and release notes)
 
 - Keep the last accepted wallpaper selection and pause state when a settings reload fails, rather than treating the error as an empty selection.

@@ -44,9 +44,16 @@ try {
  $c=$ws.CreateShortcut($unrelated);$c.TargetPath="$old\smiley-image.exe";$c.Save()
  $unrelatedHash=(Get-FileHash $unrelated).Hash
  $hashes=Get-ChildItem $old,$env:SMILEY_HOME -Recurse -File|Sort-Object FullName|Get-FileHash
+ $launchRoot="$root\Install\Programs\Smiley"
+ # RC3 and later already have permanent launchers; the upgrade must not rewrite them.
+ $priorStable=@($shortcut,"$launchRoot\Smiley.exe","$launchRoot\smiley-host.exe","$launchRoot\launcher.sha256") | Where-Object {Test-Path -LiteralPath $_} | Get-FileHash
+ if (!(Test-Path -LiteralPath "$launchRoot\launcher.sha256")){$priorStable=@()}
  Install-Isolated (Resolve-Path $CandidateSetup).Path
  $new="$root\Install\Programs\Smiley\$CandidateVersion"
- $launchRoot="$root\Install\Programs\Smiley"
+ if($priorStable.Count){
+   $priorAfter=$priorStable|ForEach-Object{Get-FileHash -LiteralPath $_.Path}
+   if(Compare-Object $priorStable $priorAfter -Property Path,Hash){throw 'Upgrade rewrote existing permanent launcher or Start shortcut bytes'}
+ }
  if(! (Test-Path "$new\Smiley.exe")){throw 'Candidate manager missing'}
  if(($ws.CreateShortcut($shortcut)).TargetPath -ne "$launchRoot\Smiley.exe"){throw 'Start link not updated'}
  if(($ws.CreateShortcut($startup)).TargetPath -ne "$launchRoot\smiley-host.exe"){throw 'Startup link not migrated'}

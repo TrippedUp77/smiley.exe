@@ -2,7 +2,7 @@
 
 **Because it makes you smile.**
 
-Windows 11 x64 · 0.4.1-rc.4 · Native Rust and Win32
+Windows 11 x64 · 0.4.1-rc.5 · Native Rust and Win32
 
 A lightweight, retro-styled wallpaper engine written in native Rust for Windows 11. The library and host use Win32; native executable wallpapers, still images and video do not require a browser engine. Compatible HTML/WebGL packages use WebView2 only when needed.
 
@@ -10,14 +10,14 @@ A lightweight, retro-styled wallpaper engine written in native Rust for Windows 
 
 ## Download Smiley
 
-**[⬇ Download SmileySetup.exe (Windows 11 x64)](https://github.com/TrippedUp77/smiley.exe/releases/download/v0.4.1-rc.4/SmileySetup.exe)**
+**[⬇ Download SmileySetup.exe (Windows 11 x64)](https://github.com/TrippedUp77/smiley.exe/releases/download/v0.4.1-rc.5/SmileySetup.exe)**
 
-[Release notes and all downloads](https://github.com/TrippedUp77/smiley.exe/releases/tag/v0.4.1-rc.4) | [Portable ZIP](https://github.com/TrippedUp77/smiley.exe/releases/download/v0.4.1-rc.4/Smiley-win64.zip) | [SHA-256 checksums](https://github.com/TrippedUp77/smiley.exe/releases/download/v0.4.1-rc.4/SHA256SUMS.txt)
+[Release notes and all downloads](https://github.com/TrippedUp77/smiley.exe/releases/tag/v0.4.1-rc.5) | [Portable ZIP](https://github.com/TrippedUp77/smiley.exe/releases/download/v0.4.1-rc.5/Smiley-win64.zip) | [SHA-256 checksums](https://github.com/TrippedUp77/smiley.exe/releases/download/v0.4.1-rc.5/SHA256SUMS.txt)
 
-**Pre-release:** 0.4.1 RC4 is a release candidate, not a production-certified or fully compatible replacement for LivelyWallpaper. The installer is unsigned. Upgrade by exiting older Smiley versions and running the installer; existing data and recognised shortcuts are retained. See [compatibility](COMPATIBILITY.md), [benchmarks](BENCHMARK.md) and [validation](AFTER-ACTION.md) for measured results and current limitations.
+**Pre-release:** 0.4.1 RC5 is a release candidate, not a production-certified or fully compatible replacement for LivelyWallpaper. The installer is unsigned. Upgrade by exiting older Smiley versions and running the installer; existing data and recognised shortcuts are retained. See [compatibility](COMPATIBILITY.md), [benchmarks](BENCHMARK.md) and [validation](AFTER-ACTION.md) for measured results and current limitations.
 ## Install and play
 
-1. Exit any older Smiley host first. Run the standalone **SmileySetup.exe** or extract all of Smiley-win64.zip and run the setup inside it. The unsigned per-user installer puts the app under `%LOCALAPPDATA%\Programs\Smiley\0.4.1-rc.4` and creates a permanent launcher. Existing recognized Smiley shortcuts migrate to the permanent path. Portable and installed copies share the same user data by default. For portable use, run **Smiley.exe** in the extracted folder. Keep the other files beside it.
+1. Exit any older Smiley host first. Run the standalone **SmileySetup.exe** or extract all of Smiley-win64.zip and run the setup inside it. The unsigned per-user installer puts the app under `%LOCALAPPDATA%\Programs\Smiley\0.4.1-rc.5` and creates a permanent launcher. Existing recognized Smiley shortcuts migrate to the permanent path. Portable and installed copies share the same user data by default. For portable use, run **Smiley.exe** in the extracted folder. Keep the other files beside it.
 2. Open **Smiley** from Start. The first normal library launch of this release displays local patch notes; choose Dismiss (or Esc) to continue. Smiley remembers dismissal for this version. With no existing Smiley data folder, Setup or first GUI launch checks for a Stillwater library, stages a copy, verifies each package and commits the copy only if the destination is still absent. Both versions use their own data. An existing Smiley folder is always retained. Close the older host before playing here so only one engine receives input.
 3. To add content, use **Import Lively library**, **Add folder** or **Add file**. You can also drop files onto the library. Review the preview, then choose **Copy to library**. Import keeps source files in place and launches nothing. Use **Diagnostics** for the latest report.
 4. Select a card and display, then choose **Apply wallpaper**. Check the full path, arguments and fingerprint before trusting a web or native package. Native programs run with your user permissions. Only approve sources you trust. Files are checked again on launch.
@@ -32,7 +32,7 @@ The library scrolls smoothly with the mouse wheel and supports smaller wheel del
 
 Names and favorites are stored together in a separate `tag-<package ID>.json` file. **Original name** clears the override. The trust prompt always identifies the original package. Replacing an import with a different package digest gives it a different identity.
 
-The logo greets you while the library is already interactive. Press a key or click to skip. The XD reaction follows confirmed playback. Windows reduced-motion settings suppress boot motion and the hop.
+The logo greets you while the library is already interactive. Press a key or click to skip. The XD reaction follows a confirmed switch, including a validated selection deferred by a deliberate pause. A deferred selection remains paused and is not a claim that the renderer has started; duplicate or failed applies do not trigger another reaction. Windows reduced-motion settings suppress boot motion and the hop.
 
 ## Remove a wallpaper
 

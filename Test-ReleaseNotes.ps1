@@ -42,11 +42,13 @@ function Close-Notes {
  }
 }
 $p=$null;$h=[IntPtr]::Zero
+New-Item -ItemType Directory -Path $env:SMILEY_HOME -Force|Out-Null
+Set-Content -LiteralPath (Join-Path $env:SMILEY_HOME 'release-notes-0.4.1-rc.4.seen') -Value '0.4.1-rc.4' -NoNewline
 try {
  Open-Notes
  Wait-For { [NotesQA]::IsWindowVisible([NotesQA]::GetDlgItem($h,13)) -and ([NotesQA]::Text([NotesQA]::GetDlgItem($h,30))) -eq 'Dismiss' } 'First launch does not show notes'
  $t=[NotesQA]::Text([NotesQA]::GetDlgItem($h,13))
- if($t -notlike "*$version*" -or $t -notlike '*settings reload*' -or $t -notlike '*cancelled Windows shutdown*'){throw "Incomplete release notes: $t"}
+ if($t -notlike "*$version*" -or $t -notlike '*XD mascot reaction*' -or $t -notlike '*accepted deferred selection*' -or $t -like '*cancelled Windows shutdown*'){throw "Incomplete release notes: $t"}
  if(Test-Path -LiteralPath $marker){throw 'Notes were marked seen without dismissal'}
  Close-Notes
  if(Test-Path -LiteralPath $marker){throw 'Closing the window incorrectly dismissed the notes'}

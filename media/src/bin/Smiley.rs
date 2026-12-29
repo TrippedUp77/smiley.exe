@@ -1685,10 +1685,10 @@ mod release_note_tests {
     #[test]
     fn current_release_notes_are_bundled_and_scoped() {
         let notes = release_notes(CHANGELOG, VERSION).expect("Missing current release notes");
-        assert!(notes.contains("settings reload"));
-        assert!(notes.contains("cancelled Windows shutdown"));
-        assert!(notes.contains("What's New"));
-        assert!(!notes.contains("Permanent, short-lived manager"));
+        assert!(notes.contains("XD mascot reaction"));
+        assert!(notes.contains("accepted deferred selection"));
+        assert!(notes.contains("Duplicate applies"));
+        assert!(!notes.contains("cancelled Windows shutdown"));
     }
 
     #[test]
