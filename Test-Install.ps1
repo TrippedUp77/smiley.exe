@@ -1,5 +1,8 @@
-param([string]$Package="$PSScriptRoot\dist\0.4.1-rc.3",[string]$Previous="$PSScriptRoot\dist\Smiley")
+param([string]$Package="",[string]$Previous="$PSScriptRoot\dist\Smiley")
 $ErrorActionPreference='Stop'
+if (!$Package){$version=[regex]::Match((Get-Content "$PSScriptRoot\media\Cargo.toml" -Raw),'(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value;$Package="$PSScriptRoot\dist\$version"}
+$version=(Get-Item -LiteralPath "$Package\SmileySetup.exe").VersionInfo.ProductVersion
+if (!$version){throw 'Missing candidate version'}
 $ws=New-Object -ComObject WScript.Shell
 $start=Join-Path ([Environment]::GetFolderPath('Programs')) 'Smiley.lnk'
 $before=if(Test-Path $start){(Get-FileHash $start).Hash}else{''}
@@ -10,7 +13,7 @@ foreach($mode in 'clean','upgrade'){
  $startup="$root\Install\Startup\Smiley Host.lnk"
  $desktop="$root\Install\Desktop\Smiley.lnk"
  New-Item -ItemType Directory "$root\Install\Startup","$root\Install\Desktop"|Out-Null
- $dir="$root\Install\Programs\Smiley\0.4.1-rc.3"
+ $dir="$root\Install\Programs\Smiley\$version"
  $stable="$root\Install\Programs\Smiley"
  $inputDir=New-Item -ItemType Directory "$root\Setup"
  $standalone="$inputDir\SmileySetup.exe"

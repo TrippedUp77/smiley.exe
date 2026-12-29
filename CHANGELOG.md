@@ -1,5 +1,14 @@
 # Smiley release notes
 
+## 0.4.1-rc.4 (lifecycle reliability and release notes)
+
+- Keep the last accepted wallpaper selection and pause state when a settings reload fails, rather than treating the error as an empty selection.
+- Ignore cancelled Windows shutdown/session-end messages; an actual shutdown and explicit exit retain normal behavior.
+- Do not acknowledge a failed wallpaper apply as a successful selection.
+- A native, dismissible What's New screen appears on the first normal library launch of each release with its version's notes; dismissal is remembered separately from wallpaper settings. Silent updater checks never show it.
+- RC3's permanent shortcut targets and hourly quiet update checks remain unchanged; no extra background polling.
+- Validation: 36 off-screen video/HTML pause-resume cycles passed on RC3; two baseline lifecycle defects reproduced and corrected in the isolated candidate. Physical sleep/wake and extended desktop soak remain future validation.
+
 ## 0.4.1-rc.3 (permanent shortcut candidate)
 
 - Permanent, short-lived manager and host launchers resolve a version pointer. Stable paths and stable Windows application identity eliminate re-creating new pins and shortcuts on every update.

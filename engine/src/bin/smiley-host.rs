@@ -82,6 +82,9 @@ unsafe extern "system" fn event(
         PostMessageW(h.get(), CHECK, 0, 0);
     });
 }
+fn should_exit(message: u32, wparam: usize) -> bool {
+    message == WM_CLOSE || (message == WM_ENDSESSION && wparam != 0)
+}
 unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
     unsafe {
         match m {
@@ -125,10 +128,11 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
                 );
                 0
             }
-            WM_CLOSE | WM_ENDSESSION => {
+            WM_CLOSE | WM_ENDSESSION if should_exit(m, a) => {
                 PostQuitMessage(0);
                 0
             }
+            WM_ENDSESSION => 0, // A cancelled Windows shutdown is not an exit.
             _ => DefWindowProcW(h, m, a, b),
         }
     }
@@ -214,8 +218,16 @@ impl Host {
         }
     }
     fn reload(&mut self) -> bool {
+        self.reload_config(read_json(&home().join("settings.json")))
+    }
+    fn reload_config(&mut self, config: Result<Config>) -> bool {
         self.request = 0;
-        let c = Config::load();
+        // Never confuse a failed read (e.g. a temporary sharing violation or
+        // malformed JSON) with an intentional, valid empty selection.
+        // The last accepted settings and player remain in service.
+        let Ok(c) = config else {
+            return false;
+        };
         let changed = self.config.screen != c.screen
             || self.config.selected != c.selected
             || self.config.trusted.contains(&c.selected) != c.trusted.contains(&c.selected);
@@ -523,8 +535,8 @@ fn run() -> Result<()> {
         start_silent_check();
         SetTimer(h, UPDATE_TIMER, UPDATE_HOUR_MS, None);
         let mut state = Host::default();
-        state.reload();
-        if std::env::args().nth(1).as_deref() == Some("--apply") {
+        let loaded = state.reload();
+        if loaded && std::env::args().nth(1).as_deref() == Some("--apply") {
             state.request = std::env::args()
                 .nth(2)
                 .and_then(|s| s.parse().ok())
@@ -602,8 +614,9 @@ fn run() -> Result<()> {
                         }
                         match m.wParam {
                             APPLY => {
-                                state.reload();
-                                state.request = m.lParam;
+                                if state.reload() {
+                                    state.request = m.lParam;
+                                }
                             }
                             RELOAD => {
                                 if state.reload() {
@@ -683,5 +696,60 @@ fn main() {
         .and_then(|redirected| if redirected { Ok(()) } else { run() });
     if let Err(e) = result {
         let _ = save("status.txt", format!("{e:#}").as_bytes());
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+
+    #[test]
+    fn cancelled_shutdown_does_not_quit() {
+        assert!(!should_exit(WM_ENDSESSION, 0));
+        assert!(should_exit(WM_ENDSESSION, 1));
+        assert!(should_exit(WM_CLOSE, 0));
+        assert!(!should_exit(WM_DISPLAYCHANGE, 1));
+    }
+
+    #[test]
+    fn invalid_reload_keeps_last_accepted_selection_and_pause_state() {
+        let config = Config {
+            selected: "a".repeat(64),
+            screen: "display".into(),
+            trusted: vec!["a".repeat(64)],
+            ..Default::default()
+        };
+        let mut state = Host {
+            config,
+            manual: true,
+            failures: 2,
+            request: 99,
+            status: "Paused".into(),
+            ..Default::default()
+        };
+        assert!(!state.reload_config(Err(anyhow::anyhow!("settings unavailable"))));
+        assert_eq!(state.config.selected, "a".repeat(64));
+        assert_eq!(state.config.screen, "display");
+        assert_eq!(state.config.trusted, vec!["a".repeat(64)]);
+        assert!(state.manual);
+        assert_eq!(state.failures, 2);
+        assert_eq!(state.status, "Paused");
+        assert_eq!(state.request, 0);
+    }
+
+    #[test]
+    fn explicit_valid_clear_still_resets_pause_and_selection() {
+        let mut state = Host {
+            config: Config {
+                selected: "a".repeat(64),
+                ..Default::default()
+            },
+            manual: true,
+            ..Default::default()
+        };
+        assert!(state.reload_config(Ok(Config::default())));
+        assert!(state.config.selected.is_empty());
+        assert!(!state.manual);
+        assert_eq!(state.failures, 0);
     }
 }

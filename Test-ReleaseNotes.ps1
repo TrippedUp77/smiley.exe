@@ -1,0 +1,68 @@
+param([Parameter(Mandatory)][string]$Bin)
+$ErrorActionPreference='Stop'
+$exe=Join-Path (Resolve-Path -LiteralPath $Bin).Path 'Smiley.exe'
+$version=(Get-Item -LiteralPath $exe).VersionInfo.ProductVersion
+if (!$version){throw 'Manager version missing'}
+$oldHome=$env:SMILEY_HOME
+$root=(New-Item -ItemType Directory -Path "$PSScriptRoot\lab\notes-$([guid]::NewGuid())").FullName
+$env:SMILEY_HOME=Join-Path $root 'data'
+$marker=Join-Path $env:SMILEY_HOME "release-notes-$version.seen"
+Add-Type @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class NotesQA {
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string cls,string name);
+ [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint id);
+ [DllImport("user32.dll")] public static extern IntPtr GetDlgItem(IntPtr h,int id);
+ [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+ [DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr h,uint m,IntPtr w,IntPtr l);
+ [DllImport("user32.dll",CharSet=CharSet.Unicode)] static extern IntPtr SendMessageTimeoutW(IntPtr h,uint m,UIntPtr w,StringBuilder l,uint flags,uint time,out UIntPtr result);
+ public static string Text(IntPtr h){var b=new StringBuilder(8000); UIntPtr ignored; SendMessageTimeoutW(h,13,(UIntPtr)8000,b,2,1000,out ignored);return b.ToString();}
+ public static bool Mine(IntPtr h,uint pid){uint got;GetWindowThreadProcessId(h,out got);return h!=IntPtr.Zero && got==pid;}
+}
+'@
+function LabWindow { [NotesQA]::FindWindowW('Smiley.Library.1.Lab','smiley.exe  /  Wallpaper library') }
+function Wait-For([scriptblock]$condition,[string]$message) {
+ for($i=0;$i -lt 80;$i++){if(& $condition){return};Start-Sleep -Milliseconds 100}
+ throw "$message (hwnd=$script:h parent visible=$([NotesQA]::IsWindowVisible($script:h)) report visible=$([NotesQA]::IsWindowVisible([NotesQA]::GetDlgItem($script:h,13))) button=$([NotesQA]::Text([NotesQA]::GetDlgItem($script:h,30))))"
+}
+function Open-Notes {
+ if((LabWindow) -ne [IntPtr]::Zero){throw 'Another library lab is open'}
+ $script:p=Start-Process -FilePath $exe -WindowStyle Normal -PassThru
+ Wait-For { $script:h=LabWindow; [NotesQA]::Mine($script:h,$script:p.Id) } 'Lab library failed to open'
+}
+function Close-Notes {
+ if($script:p -and !$script:p.HasExited){
+  if([NotesQA]::Mine($script:h,$script:p.Id)){[void][NotesQA]::PostMessageW($script:h,16,0,0)}
+  if(!$script:p.WaitForExit(3000)){
+   if($script:p.Path -eq $exe){$script:p.Kill();$script:p.WaitForExit(2000)|Out-Null}
+   else{throw 'Lab process identity changed'}
+  }
+ }
+}
+$p=$null;$h=[IntPtr]::Zero
+try {
+ Open-Notes
+ Wait-For { [NotesQA]::IsWindowVisible([NotesQA]::GetDlgItem($h,13)) -and ([NotesQA]::Text([NotesQA]::GetDlgItem($h,30))) -eq 'Dismiss' } 'First launch does not show notes'
+ $t=[NotesQA]::Text([NotesQA]::GetDlgItem($h,13))
+ if($t -notlike "*$version*" -or $t -notlike '*settings reload*' -or $t -notlike '*cancelled Windows shutdown*'){throw "Incomplete release notes: $t"}
+ if(Test-Path -LiteralPath $marker){throw 'Notes were marked seen without dismissal'}
+ Close-Notes
+ if(Test-Path -LiteralPath $marker){throw 'Closing the window incorrectly dismissed the notes'}
+ Open-Notes
+ Wait-For { [NotesQA]::IsWindowVisible([NotesQA]::GetDlgItem($h,13)) -and ([NotesQA]::Text([NotesQA]::GetDlgItem($h,30))) -eq 'Dismiss' } 'Undismissed notes did not reopen'
+ if(![NotesQA]::PostMessageW($h,273,30,[NotesQA]::GetDlgItem($h,30))){throw 'Could not activate Dismiss'}
+ Wait-For { (Test-Path -LiteralPath $marker) -and ![NotesQA]::IsWindowVisible([NotesQA]::GetDlgItem($h,13)) -and ([NotesQA]::Text([NotesQA]::GetDlgItem($h,30))) -eq 'Back to library' } 'Dismiss did not return to library'
+ if((Get-Content -LiteralPath $marker -Raw).Trim() -cne $version){throw 'Incorrect version marker'}
+ $seen=(Get-FileHash -LiteralPath $marker).Hash
+ Close-Notes
+ Open-Notes
+ Start-Sleep -Milliseconds 900
+ if([NotesQA]::IsWindowVisible([NotesQA]::GetDlgItem($h,13))){throw 'Dismissed notes appeared again'}
+ if((Get-FileHash -LiteralPath $marker).Hash -ne $seen){throw 'Dismissal marker unexpectedly changed'}
+ 'PASS: first launch displayed current notes; closing did not dismiss; Dismiss returned to library; reopening skipped the dismissed version.'
+}finally{
+ Close-Notes
+ $env:SMILEY_HOME=$oldHome
+}

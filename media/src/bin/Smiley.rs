@@ -43,6 +43,32 @@ enum UpdateResult {
 const UPDATE: usize = 48;
 const UPDATE_DONE: u32 = WM_APP + 82;
 const UPDATE_TIMER: usize = 8;
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+const CHANGELOG: &str = include_str!("../../../CHANGELOG.md");
+fn release_notes(changelog: &str, version: &str) -> Option<String> {
+    let heading = format!("## {version}");
+    let mut matching = false;
+    let mut lines = Vec::new();
+    for line in changelog.lines() {
+        if line.starts_with("## ") {
+            if matching {
+                break;
+            }
+            matching = line == heading
+                || line
+                    .strip_prefix(&heading)
+                    .is_some_and(|tail| tail.starts_with(' '));
+        } else if matching {
+            lines.push(line);
+        }
+    }
+    let body = lines.join("\n");
+    let body = body.trim();
+    (!body.is_empty()).then(|| body.to_owned())
+}
+fn notes_marker(version: &str) -> String {
+    format!("release-notes-{version}.seen")
+}
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetFocus, GetKeyState, IsWindowEnabled, SetFocus,
@@ -85,6 +111,7 @@ struct Library {
     committing: bool,
     removing: Option<usize>,
     report: bool,
+    patch_notes: bool,
     panel: Option<Panel>,
     logo: HICON,
     update_job: Option<Receiver<Result<UpdateResult>>>,
@@ -534,6 +561,45 @@ impl Library {
         show(h, 30, report && self.rx.is_none());
         refresh(h);
     }
+    fn show_patch_notes(&mut self, h: HWND) -> bool {
+        if home().join(notes_marker(VERSION)).is_file() {
+            return false;
+        }
+        let Some(notes) = release_notes(CHANGELOG, VERSION) else {
+            return false;
+        };
+        self.patch_notes = true;
+        self.preview.clear();
+        self.stop_fx(h);
+        self.mode(h, true);
+        title(
+            h,
+            REPORT,
+            &format!("VERSION {VERSION}\n\n{notes}\n\nDismiss to return to your library.\n")
+                .replace('\n', "\r\n"),
+        );
+        title(h, 30, "Dismiss");
+        show(h, 29, false);
+        unsafe {
+            SetFocus(child(h, 30));
+        }
+        refresh(h);
+        true
+    }
+    fn close_patch_notes(&mut self, h: HWND, remember: bool) -> Result<()> {
+        let result = if remember {
+            save(&notes_marker(VERSION), VERSION.as_bytes())
+        } else {
+            Ok(())
+        };
+        self.patch_notes = false;
+        title(h, 30, "Back to library");
+        self.mode(h, false);
+        unsafe {
+            SetFocus(child(h, SEARCH));
+        }
+        result.context("Could not remember release-notes dismissal; they may show again")
+    }
     fn available(&self, h: HWND) {
         unsafe {
             let item = self.entries.get(self.selected);
@@ -634,6 +700,7 @@ impl Library {
     }
     fn start(&mut self, h: HWND, paths: Vec<PathBuf>, commit: bool) {
         if self.dialog != 0
+            || self.patch_notes
             || self.checking.is_some()
             || self.panel.is_some()
             || self.rx.is_some()
@@ -943,6 +1010,13 @@ Your current installation has not changed."
         self.update_button(h);
     }
     fn command(&mut self, h: HWND, id: usize) -> Result<()> {
+        if self.patch_notes {
+            return if id == 30 {
+                self.close_patch_notes(h, true)
+            } else {
+                Ok(())
+            };
+        }
         if self.rx.is_some()
             || self.checking.is_some() && !matches!(id, LIST | SEARCH | CLEAR | ALL | STARS)
             || self.dialog != 0 && !matches!(id, CANCEL | OK | RESET_NAME)
@@ -1139,7 +1213,9 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
                     if u.panel.is_some() {
                         let _ = u.command(h, BACK);
                     }
-                    if u.report {
+                    if u.patch_notes {
+                        let _ = u.close_patch_notes(h, false);
+                    } else if u.report {
                         let _ = u.command(h, 30);
                     }
                     let _ = u.command(h, 27);
@@ -1470,7 +1546,9 @@ fn main() -> Result<()> {
             PostMessageW(h, CONFIRM_EXIT, 0, 0);
         } else {
             ui(|u| {
-                u.effect(h, 1);
+                if !u.show_patch_notes(h) {
+                    u.effect(h, 1);
+                }
                 u.start_update_check(h, false);
             });
         }
@@ -1493,7 +1571,11 @@ fn main() -> Result<()> {
                     let key = msg.wParam;
                     let focus = GetFocus();
                     let mut cmd = 0;
-                    if u.dialog != 0 {
+                    if u.patch_notes {
+                        if matches!(key, 13 | 27) {
+                            cmd = 30;
+                        }
+                    } else if u.dialog != 0 {
                         if key == 27 {
                             cmd = CANCEL
                         }
@@ -1571,5 +1653,30 @@ fn main() -> Result<()> {
             );
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod release_note_tests {
+    use super::*;
+    #[test]
+    fn current_release_notes_are_bundled_and_scoped() {
+        let notes = release_notes(CHANGELOG, VERSION).expect("Missing current release notes");
+        assert!(notes.contains("settings reload"));
+        assert!(notes.contains("cancelled Windows shutdown"));
+        assert!(notes.contains("What's New"));
+        assert!(!notes.contains("Permanent, short-lived manager"));
+    }
+
+    #[test]
+    fn release_notes_match_an_exact_version_and_marker_is_versioned() {
+        let sample =
+            "# Notes\n## 1.0.0-rc.40\nwrong\n## 1.0.0-rc.4 (test)\nright\n## 1.0.0-rc.3\nold\n";
+        assert_eq!(
+            release_notes(sample, "1.0.0-rc.4").as_deref(),
+            Some("right")
+        );
+        assert!(release_notes(sample, "1.0.0-rc.5").is_none());
+        assert_ne!(notes_marker("1.0.0-rc.4"), notes_marker("1.0.0-rc.5"));
     }
 }

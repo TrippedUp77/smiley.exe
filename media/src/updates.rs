@@ -587,6 +587,19 @@ mod tests {
         assert!(version("1.2.3").unwrap() > version("1.2.3-rc.99").unwrap());
     }
     #[test]
+    fn rc3_selects_rc4_but_stable_does_not() {
+        let list = vec![
+            item("v0.4.1-rc.3", true, &good()),
+            item("v0.4.1-rc.4", true, &good()),
+        ];
+        assert_eq!(
+            select(list.clone(), "0.4.1-rc.3").unwrap().unwrap().tag,
+            "v0.4.1-rc.4"
+        );
+        assert!(select(list.clone(), "0.4.1").unwrap().is_none());
+        assert!(select(list, "0.4.1-rc.4").unwrap().is_none());
+    }
+    #[test]
     fn bad_metadata_rejected() {
         assert!(select(vec![item("v0.4.1", false, "not-a-digest")], "0.4.0").is_err());
         let mut i = item("v0.4.1", false, &good());

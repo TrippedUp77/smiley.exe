@@ -11,10 +11,11 @@ Invoke-BuildStep fmt --all '--' --check
 Invoke-BuildStep clippy --all-targets --locked '--' -D warnings
 $env:CARGO_TARGET_DIR="$PWD\target\rc"
 $env:CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$HOME=build"
-Invoke-BuildStep test --release --locked -p smiley --lib
+Invoke-BuildStep test --release --locked -p smiley --lib --bin smiley-host
 Invoke-BuildStep test --release --locked -p smiley-media --bin Smiley
 Invoke-BuildStep build --release --locked --workspace --bins
-$version='0.4.1-rc.3'
+$version=[regex]::Match((Get-Content "$PSScriptRoot\media\Cargo.toml" -Raw),'(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
+if (!$version){throw 'Missing release version'}
 $dest="$PSScriptRoot\dist\$version"
 $dir=New-Item -ItemType Directory -Path "$dest\Smiley" -Force
 foreach($bin in 'Smiley','SmileySetup','smiley-host','smileyctl','smiley-launcher','smiley-image','smiley-video','smiley-web'){

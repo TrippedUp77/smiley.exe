@@ -2,9 +2,12 @@ param(
  [Parameter(Mandatory)][string]$PreviousSetup,
  [Parameter(Mandatory)][string]$CandidateSetup,
  [Parameter(Mandatory)][string]$Fixture,
- [string]$PreviousVersion="0.4.0-rc.2"
+ [string]$PreviousVersion="0.4.0-rc.2",
+ [string]$CandidateVersion=""
 )
 $ErrorActionPreference='Stop'
+if (!$CandidateVersion){$CandidateVersion=(Get-Item -LiteralPath $CandidateSetup).VersionInfo.ProductVersion}
+if (!$CandidateVersion){throw 'Candidate version metadata missing'}
 $realShortcut=Join-Path ([Environment]::GetFolderPath('Programs')) 'Smiley.lnk'
 $before=if(Test-Path $realShortcut){(Get-FileHash $realShortcut).Hash}else{''}
 $root=(New-Item -ItemType Directory -Path "$PSScriptRoot\lab\updater-$([guid]::NewGuid())" -Force).FullName
@@ -42,7 +45,7 @@ try {
  $unrelatedHash=(Get-FileHash $unrelated).Hash
  $hashes=Get-ChildItem $old,$env:SMILEY_HOME -Recurse -File|Sort-Object FullName|Get-FileHash
  Install-Isolated (Resolve-Path $CandidateSetup).Path
- $new="$root\Install\Programs\Smiley\0.4.1-rc.3"
+ $new="$root\Install\Programs\Smiley\$CandidateVersion"
  $launchRoot="$root\Install\Programs\Smiley"
  if(! (Test-Path "$new\Smiley.exe")){throw 'Candidate manager missing'}
  if(($ws.CreateShortcut($shortcut)).TargetPath -ne "$launchRoot\Smiley.exe"){throw 'Start link not updated'}
@@ -62,11 +65,11 @@ try {
  $identity=$shell.Namespace((Split-Path $pin)).ParseName((Split-Path $pin -Leaf)).ExtendedProperty("System.AppUserModel.ID")
  if($identity -ne "TrippedUp77.Smiley"){throw "Taskbar shortcut identity mismatch ($identity)"}
  if((Get-FileHash $unrelated).Hash -ne $unrelatedHash){throw 'Unrelated shortcut changed'}
- if((Get-Content "$launchRoot\current-version.txt" -Raw).Trim() -ne '0.4.1-rc.3'){throw 'Stable launcher current-version pointer incorrect'}
+ if((Get-Content "$launchRoot\current-version.txt" -Raw).Trim() -ne $CandidateVersion){throw 'Stable launcher current-version pointer incorrect'}
  $stable=@($shortcut,$startup,$desktop,$custom,$pin,"$launchRoot\Smiley.exe","$launchRoot\smiley-host.exe","$launchRoot\launcher.sha256")|Get-FileHash
  $output=Join-Path $root 'resolve.txt'
  $proc=Start-Process "$launchRoot\Smiley.exe" -ArgumentList '--resolve-target' -WindowStyle Hidden -RedirectStandardOutput $output -PassThru
- if(!$proc.WaitForExit(5000) -or $proc.ExitCode -ne 0 -or (Get-Content $output -Raw).Trim() -notlike "*\0.4.1-rc.3\Smiley.exe"){throw 'Stable launcher did not resolve current version'}
+ if(!$proc.WaitForExit(5000) -or $proc.ExitCode -ne 0 -or (Get-Content $output -Raw).Trim() -notlike "*\$CandidateVersion\Smiley.exe"){throw 'Stable launcher did not resolve current version'}
  Install-Isolated (Resolve-Path $CandidateSetup).Path
  $afterStable=@($shortcut,$startup,$desktop,$custom,$pin,"$launchRoot\Smiley.exe","$launchRoot\smiley-host.exe","$launchRoot\launcher.sha256")|Get-FileHash
  if(Compare-Object $stable $afterStable -Property Path,Hash){throw 'Repeated update rewrote stable shortcuts or launcher files'}

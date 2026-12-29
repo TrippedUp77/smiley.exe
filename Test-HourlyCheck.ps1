@@ -1,7 +1,8 @@
 param([Parameter(Mandatory)][string]$Package)
 $ErrorActionPreference='Stop'
 $root=(New-Item -ItemType Directory -Path "$PSScriptRoot\lab\hourly-$([guid]::NewGuid())" -Force).FullName
-$version='0.4.1-rc.3'
+$version=(Get-Item -LiteralPath (Join-Path $Package 'Smiley.exe')).VersionInfo.ProductVersion
+if (!$version){throw 'Missing manager version'}
 $folder=(New-Item -ItemType Directory -Path "$root\Programs\Smiley\$version" -Force).FullName
 Copy-Item -LiteralPath (Join-Path $Package 'Smiley.exe') -Destination $folder
 $oldLocal=$env:LOCALAPPDATA

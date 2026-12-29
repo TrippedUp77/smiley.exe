@@ -330,10 +330,24 @@ impl Library {
                     dc,
                     f[2],
                     rect_xy(s(20), s(15), s(440), s(42)),
-                    "smiley.exe  /  Library",
+                    if self.patch_notes {
+                        "smiley.exe  /  What's new"
+                    } else {
+                        "smiley.exe  /  Library"
+                    },
                     LAVENDER,
                     false,
                 );
+                if self.patch_notes {
+                    text(
+                        dc,
+                        f[0],
+                        rect_xy(s(20), s(56), r.right - s(40), s(25)),
+                        "RELEASE NOTES   /   Dismiss or press Esc to continue",
+                        DIM,
+                        false,
+                    );
+                }
             } else {
                 let w = r.right;
                 let bottom = r.bottom;

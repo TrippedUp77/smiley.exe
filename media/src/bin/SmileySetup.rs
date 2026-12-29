@@ -295,6 +295,7 @@ fn install() -> Result<String> {
         "WebView2Loader.dll",
         "THIRD-PARTY.txt",
         "README.md",
+        "CHANGELOG.md",
         "COMPATIBILITY.md",
         "AFTER-ACTION.md",
         "SHA256SUMS.txt",
