@@ -1,12 +1,19 @@
-# smiley.exe 0.4.0-rc.1 compatibility
+# smiley.exe compatibility
 
-## Original migration inventory
+## 0.4.1 stable: changes and boundaries
+
+- Windows 11 x64 remains the target. Both bundled Raptor wallpapers are the verified original native DX12 Input Fix ZIPs. Playback still requires user selection and approval.
+- The new first-launch registration can star a matching copy that was previously unstarred. Successful registration receipts preserve later deletion and unstar choices, including across rollback; deletion history from before the feature is not known. Invalid archive or preference metadata remains a repairable error, not a grant of trust.
+- Updates from 0.4.1 require replacement role readiness before pointer publication. Existing RC7 installations can upgrade, but their initiating updater does not acquire the new guarantees retroactively. Stable release checks consult the stable release endpoint. The installer is unsigned.
+- Settings reads fail without silently replacing unrelated values, the host retries transient failures, and pointer forwarding is limited to active interactive players. These changes do not imply new rendering support or measured performance gains. See [historical validation](AFTER-ACTION.md) for prior test scope.
+
+## Original migration inventory (0.4.0-rc.1)
 
 The original 51 copied packages contain 49 local HTML entry points and two native executables. The 43 pages with LivelyProperties.json also contain a livelyPropertyListener reference. The files define 383 sliders, 122 checkboxes, 96 indexed dropdowns, 61 colors, three folder dropdowns, four buttons, two text boxes and 149 labels.
 
 The table counts declared controls excluding labels, including disabled and host-handled controls. A WebGL marker means the package includes a WebGL or shader reference in local HTML or JavaScript outside the theme metadata. It does not prove the renderer was active. The Fluids test also checked the live drawing buffer and context. Box Kitten includes an MP4 and Music TV (LQ) includes the tested WebM. Neither package is a standalone video entry.
 
-| Imported title | Entry type | Controls | Live checks in this release |
+| Imported title | Entry type | Controls | Historical live checks (0.4.0-rc.1) |
 |---|---|---:|---|
 | Arasaka Terminal | HTML | 0 | — |
 | ASCII Bloom | HTML | 9 | — |

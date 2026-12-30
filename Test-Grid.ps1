@@ -93,6 +93,8 @@ function Test-Count($n){if ((Read-Count) -ne $n){throw "Count $(Read-Count), exp
 $old=[LibraryTest]::SetThreadDpiAwarenessContext(-4)
 if ((& $ctl status) -notmatch '^host=0x0 '){throw 'Lab host busy'}
 try{
+ # Keep the preexisting fixed-size fixture unchanged. Test-Raptors covers first launch.
+ Set-Content "$env:SMILEY_HOME\raptors-inputfix-v1.done" 1
  $id=(Get-Item "$env:SMILEY_HOME\library\0486fa39*").Name
  $amber=(Get-Item "$env:SMILEY_HOME\library\03e82140*").Name
  $red=(Get-Item "$env:SMILEY_HOME\library\6e5436c1*").Name

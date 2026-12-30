@@ -126,7 +126,7 @@ impl Sheet {
                 }
             }
         }
-        let index = Config::load()
+        let index = Config::load()?
             .screen
             .trim_start_matches(r"\\.\DISPLAY")
             .parse::<u32>()
@@ -196,7 +196,7 @@ impl Sheet {
                 .is_ok_and(|s| s.starts_with("Playing "))
     }
     fn selected_on_host(&self) -> bool {
-        !host().is_null() && Config::load().selected == self.id
+        !host().is_null() && Config::load().is_ok_and(|c| c.selected == self.id)
     }
     fn signal(&self, action: usize) -> Result<()> {
         if self.selected_on_host() {

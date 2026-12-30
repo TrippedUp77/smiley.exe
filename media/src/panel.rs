@@ -56,8 +56,8 @@ fn caption(p: &Value, k: &str) -> String {
 fn choices(label: &str, items: Value, help: &str) -> Value {
     json!({"type":"dropdown","text":label,"items":items,"help":help})
 }
-fn general(screens: &[String]) -> Sheet {
-    let c = Config::load();
+fn general(screens: &[String]) -> Result<Sheet> {
+    let c = Config::load()?;
     let mut fields = json!({});
     fields["screen"] = choices(
         "Monitor",
@@ -92,18 +92,18 @@ fn general(screens: &[String]) -> Sheet {
     fields["startup"] = json!({"type":"checkbox","text":"Launch at login","help":"Start the background host using your Startup folder."});
     fields["shortcut"] = json!({"type":"checkbox","text":"Desktop shortcut","help":"Open the library from a shortcut on your desktop."});
     let values = json!({"screen":screens.iter().position(|s|s==&c.screen).unwrap_or_default(),"policy":if c.always{1}else if c.stop{2}else{0},"fullscreen":c.fullscreen,"pointer":c.pointer,"slow":c.slow_input,"startup":shortcut_path(true).exists(),"shortcut":shortcut_path(false).exists()});
-    Sheet {
+    Ok(Sheet {
         id: String::new(),
         fields,
         values,
-    }
+    })
 }
 impl Panel {
     pub fn new(item: Option<&Item>, screens: &[String]) -> Result<Self> {
         let (sheet, name) = if let Some(i) = item {
             (Sheet::load(i)?, i.info.title.clone())
         } else {
-            (general(screens), "Settings".to_string())
+            (general(screens)?, "Settings".to_string())
         };
         let keys = sheet
             .fields
@@ -453,7 +453,16 @@ impl Panel {
                 return Ok(());
             }
             if self.general {
-                let mut c = Config::load();
+                if matches!(k, "startup" | "shortcut") {
+                    if toggle_shortcut(h, k == "startup")? {
+                        self.sheet.values[k] = value;
+                        title(h, id, &self.caption_for(k));
+                        refresh(child(h, id));
+                    }
+                    return Ok(());
+                }
+                let _edit = LibraryEdit::begin()?;
+                let mut c = Config::load()?;
                 let idx = value.as_u64().unwrap_or_default() as usize;
                 match k {
                     "screen" => {
@@ -466,11 +475,6 @@ impl Panel {
                     "fullscreen" => c.fullscreen = idx as u8,
                     "pointer" => c.pointer = idx as u8,
                     "slow" => c.slow_input = value == true,
-                    "startup" | "shortcut" => {
-                        if !toggle_shortcut(h, k == "startup")? {
-                            return Ok(());
-                        }
-                    }
                     _ => return Ok(()),
                 }
                 c.save()?;

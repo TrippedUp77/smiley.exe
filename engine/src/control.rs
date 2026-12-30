@@ -44,21 +44,49 @@ pub fn ui_name() -> Vec<u16> {
 pub fn open_ui() {
     show_library(false);
 }
-pub fn show_library(confirm: bool) {
+// Use the observed HWND rather than searching twice. Post the request before
+// attempting activation; the primary may still be importing on its UI thread.
+#[allow(clippy::not_unsafe_ptr_arg_deref)] // HWND is an opaque Win32 handle.
+pub fn deliver_library_request(h: HWND, confirm: bool) -> Result<()> {
     unsafe {
+        ensure!(!h.is_null(), "Library window is not available");
+        if confirm {
+            ensure!(
+                PostMessageW(h, CONFIRM_EXIT, 0, 0) != 0,
+                "Library did not accept the Exit request"
+            );
+        }
+        let shown = ShowWindowAsync(h, SW_RESTORE) != 0;
+        SetForegroundWindow(h);
+        ensure!(confirm || shown, "Library could not be shown");
+        Ok(())
+    }
+}
+
+pub fn show_library(confirm: bool) {
+    let result = unsafe {
         let h = FindWindowW(ui_name().as_ptr(), null());
         if h.is_null() {
             let mut cmd = Command::new(binary("Smiley"));
             if confirm {
                 cmd.arg("--confirm-exit");
             }
-            let _ = cmd.spawn();
+            cmd.spawn().map(|_| ()).map_err(anyhow::Error::from)
         } else {
-            ShowWindow(h, SW_RESTORE);
-            SetForegroundWindow(h);
-            if confirm {
-                PostMessageW(h, CONFIRM_EXIT, 0, 0);
-            }
+            deliver_library_request(h, confirm)
+        }
+    };
+    if let Err(e) = result {
+        unsafe {
+            MessageBoxW(
+                std::ptr::null_mut(),
+                wide(&format!(
+                    "Cannot reach the Smiley library: {e:#}. Try again."
+                ))
+                .as_ptr(),
+                wide("Smiley").as_ptr(),
+                MB_OK | MB_ICONWARNING,
+            );
         }
     }
 }

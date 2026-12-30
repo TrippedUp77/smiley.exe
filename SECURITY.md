@@ -17,7 +17,7 @@ Reports will be reviewed and handled privately where practical, with fixes and a
 ## Release and update security
 
 - The official distribution channel is this [GitHub repository](https://github.com/TrippedUp77/smiley.exe/releases). Download from the official release page, not reuploads.
-- The updater checks for newer, eligible official releases via HTTPS. Installed copies can automatically stage an eligible release and install it on the next normal start with both roles closed. The updater rechecks official metadata and verifies installer length and GitHub-published SHA-256 before execution. Manual installation during a session requires confirmation.
+- The updater checks for newer, eligible official releases via HTTPS. Installed copies can automatically stage an eligible release and install it on the next normal start with both roles closed. The updater rechecks official metadata and verifies installer length and GitHub-published SHA-256 before execution. Manual installation during a session requires confirmation. From 0.4.1 onward, the prior version stays selected until the replacement roles are ready. Upgrades initiated by older versions retain their original update protocol.
 - Published SHA-256 checksums help detect changed or incorrect downloads. The current installer is **unsigned**; checksums and HTTPS are not an independent code-signing guarantee, and cannot establish that a binary is harmless.
 - Normal installation is per user. Previous binaries are kept for rollback. Smiley contains no built-in remote-control or telemetry-upload feature.
 - The source and release history are public, so anyone can inspect how the engine and updater work.
@@ -30,6 +30,6 @@ Never approve a package you do not trust. Avoid running Smiley or imported wallp
 
 ## Supported releases
 
-Smiley is currently a pre-release project. Security fixes will target the latest maintained release candidate or stable version; older packages remain available for rollback but are not guaranteed continued fixes. See [current releases](https://github.com/TrippedUp77/smiley.exe/releases) for available updates.
+Smiley is an early-stage open-source project. Security fixes will target the latest maintained release candidate or stable version; older packages remain available for rollback but are not guaranteed continued fixes. See [current releases](https://github.com/TrippedUp77/smiley.exe/releases) for available updates.
 
 See also the [Privacy Policy](PRIVACY.md).

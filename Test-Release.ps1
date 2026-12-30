@@ -1,7 +1,8 @@
-param([string]$Bin="$PSScriptRoot\dist\Smiley",[string]$Version="")
+param([string]$Bin="",[string]$Version="")
 $ErrorActionPreference='Stop'
 if (!$Version) { $Version = [regex]::Match((Get-Content "$PSScriptRoot\media\Cargo.toml" -Raw),'(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value }
 if (!$Version) { throw 'Expected package version unavailable' }
+if (!$Bin) { $Bin="$PSScriptRoot\dist\$Version\Smiley" }
 Add-Type @'
 using System;
 using System.Runtime.InteropServices;

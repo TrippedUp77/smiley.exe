@@ -87,6 +87,46 @@ fn apply_token(
         pending
     }
 }
+// Only fields the operator chose may change. In particular, a previously
+// trusted item is not a new grant if someone revoked it before the worker ran.
+struct SelectionEdit {
+    id: String,
+    grant: bool,
+    display: String,
+    choose_display: bool,
+    policy: Option<isize>,
+}
+impl SelectionEdit {
+    fn merge(self, previous: &Config, requires_trust: bool) -> Result<Config> {
+        let mut next = previous.clone();
+        if self.grant && !next.trusted.contains(&self.id) {
+            next.trusted.push(self.id.clone());
+        }
+        ensure!(
+            !requires_trust || next.trusted.contains(&self.id),
+            "Trust changed; review this wallpaper again"
+        );
+        next.selected = self.id;
+        if self.choose_display || next.screen.is_empty() {
+            next.screen = self.display;
+        }
+        if let Some(policy) = self.policy {
+            ensure!((0..=2).contains(&policy), "Choose a playback policy");
+            next.always = policy == 1;
+            next.stop = policy == 2;
+        }
+        Ok(next)
+    }
+    fn commit(self) -> Result<(Config, Config)> {
+        let _edit = LibraryEdit::begin()?;
+        let previous = Config::load()?;
+        let item = Item::load(&self.id)?;
+        let next = self.merge(&previous, item.requires_trust())?;
+        item.authorized(&next)?;
+        next.save()?;
+        Ok((previous, next))
+    }
+}
 fn consume_applied(pending: &mut isize, token: isize, outcome: usize) -> bool {
     if token != 0 && token == *pending && matches!(outcome, APPLIED_PLAYING | APPLIED_DEFERRED) {
         *pending = 0;
@@ -113,6 +153,7 @@ const LAVENDER: u32 = 0x72ff50;
 const WHITE: u32 = 0xe5f8e8;
 const DIM: u32 = 0x9cbba2;
 type Job = Receiver<Result<String>>;
+type SelectionJob = Receiver<Result<(Config, Config)>>;
 #[derive(Default)]
 struct Library {
     dpi: i32,
@@ -120,7 +161,9 @@ struct Library {
     brush: HBRUSH,
     entries: Vec<Item>,
     schemas: std::collections::HashSet<String>,
-    checking: Option<Receiver<Result<Config>>>,
+    checking: Option<SelectionJob>,
+    shown_display: usize,
+    shown_policy: isize,
     grid: Grid,
     fx: Effects,
     dialog: u8,
@@ -522,33 +565,32 @@ impl Library {
             ] {
                 sendto(h, POLICY, CB_ADDSTRING, 0, wide(t).as_ptr() as _);
             }
-            let c = Config::load();
-            sendto(
-                h,
-                POLICY,
-                CB_SETCURSEL,
-                if c.always {
-                    1
-                } else if c.stop {
-                    2
-                } else {
-                    0
-                },
-                0,
-            );
+            self.display_policy(h);
             self.displays(h);
             self.populate(h);
             self.mode(h, false);
             DragAcceptFiles(h, 1);
         }
     }
+    fn display_policy(&mut self, h: HWND) {
+        self.shown_policy = Config::load().map_or(-1, |c| {
+            if c.always {
+                1
+            } else if c.stop {
+                2
+            } else {
+                0
+            }
+        });
+        sendto(h, POLICY, CB_SETCURSEL, self.shown_policy as usize, 0);
+    }
     fn displays(&mut self, h: HWND) {
         sendto(h, DISPLAY, CB_RESETCONTENT, 0, 0);
         self.screens.clear();
-        let c = Config::load();
+        let c = Config::load().ok();
         let mut sel = 0;
         for (name, r, _) in monitors() {
-            if name == c.screen {
+            if c.as_ref().is_some_and(|c| name == c.screen) {
                 sel = self.screens.len()
             }
             let t = format!(
@@ -560,6 +602,7 @@ impl Library {
             sendto(h, DISPLAY, CB_ADDSTRING, 0, wide(&t).as_ptr() as _);
             self.screens.push(name);
         }
+        self.shown_display = sel;
         sendto(h, DISPLAY, CB_SETCURSEL, sel, 0);
     }
     fn mode(&mut self, h: HWND, report: bool) {
@@ -778,7 +821,7 @@ impl Library {
             "Select the wallpaper again."
         );
         let id = item.id.clone();
-        let action = if Config::load().selected == id {
+        let action = if Config::load()?.selected == id {
             "Playback will stop. No other wallpaper will start automatically.\n\n"
         } else {
             ""
@@ -851,8 +894,9 @@ impl Library {
             .entries
             .get(self.selected)
             .context("Choose or import a wallpaper first")?;
-        let mut c = Config::load();
-        if item.requires_trust() && !c.trusted.contains(&item.id) {
+        let current = Config::load()?;
+        let grant = item.requires_trust() && !current.trusted.contains(&item.id);
+        if grant {
             let question = format!(
                 "Trust this exact {} package and its arguments?\n\n{}\n{}\n{}\n\nSHA-256  {}\n\nApplications run with your user permissions. Web pages can access the network. Only continue if you trust the source.",
                 item.backend(),
@@ -864,25 +908,27 @@ impl Library {
             if !ask(h, &question) {
                 return Ok(());
             }
-            c.trusted.push(item.id.clone());
         }
-        let item = item.clone();
-        c.selected = item.id.clone();
-        c.screen = self
-            .screens
-            .get(sendto(h, DISPLAY, CB_GETCURSEL, 0, 0) as usize)
-            .context("Choose a display")?
-            .clone();
+        let display = sendto(h, DISPLAY, CB_GETCURSEL, 0, 0) as usize;
         let mode = sendto(h, POLICY, CB_GETCURSEL, 0, 0);
-        c.always = mode == 1;
-        c.stop = mode == 2;
+        let edit = SelectionEdit {
+            id: item.id.clone(),
+            grant,
+            display: self
+                .screens
+                .get(display)
+                .context("Choose a display")?
+                .clone(),
+            choose_display: display != self.shown_display
+                || (!current.screen.is_empty() && !self.screens.contains(&current.screen)),
+            policy: (mode != self.shown_policy).then_some(mode),
+        };
         let (tx, rx) = channel();
         self.checking = Some(rx);
         let hwnd = h as usize;
 
         thread::spawn(move || {
-            let r = item.authorized(&c).map(|()| c);
-            let _ = tx.send(r);
+            let _ = tx.send(edit.commit());
             unsafe {
                 PostMessageW(hwnd as _, WM_APP + 80, 0, 0);
             }
@@ -1127,20 +1173,7 @@ Your current installation has not changed."
                 Panel::clear(h);
                 self.panel = None;
                 self.displays(h);
-                let c = Config::load();
-                sendto(
-                    h,
-                    POLICY,
-                    CB_SETCURSEL,
-                    if c.always {
-                        1
-                    } else if c.stop {
-                        2
-                    } else {
-                        0
-                    },
-                    0,
-                );
+                self.display_policy(h);
                 self.mode(h, false);
                 self.layout(h);
             }
@@ -1189,17 +1222,17 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
             x if x == WM_APP + 80 => {
                 ui(|u| {
                     let result = (|| -> Result<()> {
-                        let c = u
+                        let (previous, c) = u
                             .checking
                             .take()
                             .context("Verification cancelled")?
                             .recv()??;
-                        let previous = Config::load();
                         let fresh = (std::time::UNIX_EPOCH.elapsed()?.as_nanos() as isize) | 1;
                         let token =
                             apply_token(&previous, &c, !host().is_null(), u.fx.request, fresh);
-                        c.save()?;
                         apply_confirmed(token)?;
+                        u.displays(h);
+                        u.display_policy(h);
                         u.fx.request = token;
                         u.grid.active = c.selected;
                         u.grid.status = "Starting…".into();
@@ -1509,17 +1542,26 @@ fn main() -> Result<()> {
         let lock = windows_sys::Win32::System::Threading::CreateMutexW(null(), 0, name);
         ensure!(!lock.is_null(), "Cannot reserve the library window");
         let existing = GetLastError() == ERROR_ALREADY_EXISTS;
-        drop(startup);
+        let ready = startup.claim_role();
         if existing || !FindWindowW(name, null()).is_null() {
+            // Bounded compatibility wait for a manager that owns the mutex but
+            // has not registered its window yet. Never claim a lost request worked.
+            let mut delivery = Err(anyhow::anyhow!(
+                "The library did not become ready. Try the request again."
+            ));
             for _ in 0..80 {
-                if !FindWindowW(name, null()).is_null() {
-                    show_library(confirm);
+                let target = FindWindowW(name, null());
+                if !target.is_null() {
+                    delivery = deliver_library_request(target, confirm);
                     break;
                 }
                 thread::sleep(std::time::Duration::from_millis(25));
             }
             CloseHandle(lock);
-            return Ok(());
+            if let Err(e) = &delivery {
+                alert(null_mut(), &format!("{e:#}"));
+            }
+            return delivery;
         }
         let wc = WNDCLASSW {
             lpfnWndProc: Some(proc),
@@ -1548,6 +1590,9 @@ fn main() -> Result<()> {
             null(),
         );
         ensure!(!h.is_null(), "Cannot open library");
+        // The HWND now exists: an Exit request during import stays in its Win32
+        // queue until the library is populated and the normal message loop runs.
+        let seed_error = if confirm { None } else { seed_raptors().err() };
         SendMessageW(
             h,
             WM_SETICON,
@@ -1584,12 +1629,25 @@ fn main() -> Result<()> {
             PostMessageW(h, CONFIRM_EXIT, 0, 0);
         } else {
             ui(|u| {
-                if !u.show_patch_notes(h) {
+                if let Some(e) = &seed_error {
+                    // A modal popup before the message loop can strand a tray
+                    // request. Show a dismissible report in the actual manager.
+                    u.mode(h, true);
+                    title(
+                        h,
+                        REPORT,
+                        &format!(
+                            "Bundled Favorites could not finish importing. Reopen the library to retry.\n{e:#}"
+                        )
+                        .replace('\n', "\r\n"),
+                    );
+                } else if !u.show_patch_notes(h) {
                     u.effect(h, 1);
                 }
                 u.start_update_check(h, false);
             });
         }
+        ready()?;
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
             if matches!(msg.message, WM_KEYDOWN | WM_LBUTTONDOWN) {
@@ -1700,16 +1758,20 @@ mod release_note_tests {
     #[test]
     fn current_release_notes_are_bundled_and_scoped() {
         let notes = release_notes(CHANGELOG, VERSION).expect("Missing current release notes");
-        assert!(notes.contains("silently download eligible releases"));
-        assert!(notes.contains("painted slider rail"));
-        assert!(notes.contains("Single-click the tray icon"));
-        assert!(!notes.contains("accepted deferred selection"));
+        assert!(notes.contains("Amber Raptor"));
+        assert!(notes.contains("Red Iris Raptor"));
+        assert!(notes.contains("Favorites"));
+        assert!(notes.contains("readiness"));
+        assert!(notes.contains("settings"));
+        assert!(notes.contains("stable"));
+        assert_eq!(VERSION, "0.4.1");
+        assert!(!notes.contains("silently download eligible releases"));
     }
 
     #[test]
     fn release_notes_match_an_exact_version_and_marker_is_versioned() {
-        let sample =
-            "# Notes\n## 1.0.0-rc.40\nwrong\n## 1.0.0-rc.4 (test)\nright\n## 1.0.0-rc.3\nold\n";
+        let sample = "# Notes\n## 1.0.0-rc.40\nwrong\n## 1.0.0 (stable)\nstable\n## 1.0.0-rc.4 (test)\nright\n## 1.0.0-rc.3\nold\n";
+        assert_eq!(release_notes(sample, "1.0.0").as_deref(), Some("stable"));
         assert_eq!(
             release_notes(sample, "1.0.0-rc.4").as_deref(),
             Some("right")
@@ -1729,6 +1791,72 @@ mod apply_animation_tests {
             screen: screen.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn selection_commit_preserves_settings_and_honours_latest_trust() -> Result<()> {
+        use std::{fs, os::windows::fs::OpenOptionsExt, process::Command};
+        if std::env::var_os("SMILEY_APPLY_COMMIT_TEST").is_none() {
+            let dir = std::env::temp_dir().join(format!(
+                "smiley-apply-{}-{}",
+                std::process::id(),
+                std::time::UNIX_EPOCH.elapsed()?.as_nanos()
+            ));
+            fs::create_dir(&dir)?;
+            let result = Command::new(std::env::current_exe()?)
+                .args(["--exact", "apply_animation_tests::selection_commit_preserves_settings_and_honours_latest_trust"])
+                .env("SMILEY_APPLY_COMMIT_TEST", &dir)
+                .env("SMILEY_HOME", dir.join("data")).status();
+            fs::remove_dir_all(dir)?;
+            assert!(result?.success());
+            return Ok(());
+        }
+        let root = PathBuf::from(std::env::var_os("SMILEY_APPLY_COMMIT_TEST").unwrap());
+        assert_eq!(home(), root.join("data"));
+        let source = root.join("source");
+        fs::create_dir(&source)?;
+        fs::write(source.join("index.html"), "<p>local fixture</p>")?;
+        fs::write(
+            source.join("LivelyInfo.json"),
+            r#"{"Type":1,"Title":"Local","FileName":"index.html"}"#,
+        )?;
+        import(&source, true)?;
+        let id = items().pop().context("fixture was not imported")?.id;
+        let edit = |grant| SelectionEdit {
+            id: id.clone(),
+            grant,
+            display: "old display".into(),
+            choose_display: false,
+            policy: None,
+        };
+        let path = home().join("settings.json");
+        assert!(Config::load()?.selected.is_empty());
+        let old = edit(false); // Manager opened before settings changed.
+        let saved = br#"{"selected":"old","trusted":["unrelated"],"screen":"new display","fullscreen":2,"pointer":2,"slow_input":true,"stop":true,"future":{"keep":1}}"#;
+        fs::write(&path, saved)?;
+        assert!(old.commit().is_err(), "old trust must never be restored");
+        assert_eq!(fs::read(&path)?, saved);
+        let lock = fs::File::options().read(true).share_mode(0).open(&path)?;
+        assert!(edit(true).commit().is_err());
+        drop(lock);
+        assert_eq!(fs::read(&path)?, saved);
+        fs::write(&path, "{broken")?;
+        assert!(edit(true).commit().is_err());
+        assert_eq!(fs::read(&path)?, b"{broken");
+        fs::write(&path, saved)?;
+        let guard = LibraryEdit::begin()?;
+        assert!(edit(true).commit().is_err());
+        drop(guard);
+        assert_eq!(fs::read(&path)?, saved);
+        edit(true).commit()?;
+        let current = Config::load()?;
+        assert_eq!(current.selected, id);
+        assert_eq!(current.trusted, vec!["unrelated".to_string(), id]);
+        assert_eq!(current.screen, "new display");
+        assert!(current.slow_input && current.stop && !current.always);
+        assert_eq!((current.pointer, current.fullscreen), (2, 2));
+        assert_eq!(current.extra["future"]["keep"], 1);
+        Ok(())
     }
 
     #[test]

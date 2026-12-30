@@ -1,5 +1,16 @@
 # Smiley release notes
 
+## 0.4.1 (stable: Raptor Favorites and reliability)
+
+- Amber Raptor (DinoEye Amber) and Red Iris Raptor are included in Favorites on first library launch. Both use the original Rust/DX12 Input Fix release. No download, auto-play or automatic trust grant.
+- Existing verified copies are reused; your current selection and settings stay intact. One damaged ZIP no longer blocks the other. Invalid favorite metadata is preserved and retried instead of being marked complete. Unstar or delete after the first successful registration to keep the change.
+- Import warnings now appear inside the library, so tray requests during startup can still reach the manager.
+- Applying wallpapers and changing policy no longer default or overwrite unrelated unreadable settings. The host retries failed settings reads with bounded backoff and does not acknowledge an unread selection.
+- Pointer input is only enabled for an active, placed interactive wallpaper; images and videos no longer receive unnecessary pointer events.
+- For updates initiated by this version, the old version remains selected until the replacement roles signal readiness. Failure before activation retains the prior version.
+- Installer launchers are verified before publication, so an interrupted first installation cannot leave a partial launcher blocking retry. Stable release checks no longer miss a stable update hidden by a page of prereleases.
+- Includes RC7's permanent shortcuts, hourly updates and slider/tray reliability changes. The installer is unsigned. First-time starter registration can star an existing unstarred copy, and earlier deletion history may not be available. Update activation from older RCs still uses their existing protocol.
+
 ## 0.4.1-rc.7 (startup updates and control reliability)
 
 - Installed copies silently download eligible releases during hourly checks. The next normal start with both manager and host closed rechecks GitHub and verifies the installer before switching versions. Offline or failed verification keeps the previous version active.

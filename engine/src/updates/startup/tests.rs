@@ -36,8 +36,40 @@ fn reject_channel_changes_and_downgrades() {
     }
 }
 
-// The published RC6 cannot implement a future startup protocol. Exercise the
-// RC7 transaction against RC6 in a disposable installation after packaging.
+#[test]
+fn spawned_but_unready_process_does_not_select_the_new_version() -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::{CREATE_NO_WINDOW, CreateEventW};
+    let dir = std::env::temp_dir().join(format!(
+        "Smiley-trial-{}-{}",
+        std::process::id(),
+        UNIX_EPOCH.elapsed()?.as_nanos()
+    ));
+    fs::create_dir(&dir)?;
+    let pointer = dir.join(POINTER);
+    fs::write(&pointer, b"1.0.0")?;
+    let raw = unsafe { CreateEventW(null(), 1, 0, null()) };
+    ensure!(!raw.is_null(), "Could not create test event");
+    let event = unsafe { OwnedHandle::from_raw_handle(raw) };
+    let result = select_when_ready(&pointer, "1.0.0", "1.1.0", || {
+        // Exit success without a ready signal is still a failed launch.
+        let mut child = TrialChild(Some(
+            Command::new("cmd.exe")
+                .args(["/D", "/C", "exit 0"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn()?,
+        ));
+        await_ready(&mut child, &event, 5000)?;
+        Ok(vec![child])
+    });
+    assert!(format!("{:#}", result.unwrap_err()).contains("exited before signalling readiness"));
+    assert_eq!(fs::read_to_string(pointer)?, "1.0.0");
+    fs::remove_dir_all(dir)?;
+    Ok(())
+}
+
+// The previous installer is unchanged. Exercise the candidate's complete
+// handoff protocol in a disposable installation after packaging.
 #[test]
 #[ignore = "requires packaged builds and an isolated Windows lab"]
 fn staged_upgrade_and_rollback() -> Result<()> {
@@ -50,7 +82,7 @@ fn staged_upgrade_and_rollback() -> Result<()> {
     );
     let setup = project.join("dist").join(VERSION).join("SmileySetup.exe");
     let path = staged_path();
-    let old = "0.4.1-rc.6";
+    let old = "0.4.1-rc.7";
     let pointer = root.join(POINTER);
     let guard = Startup::reserve()?;
     let candidate = Release {
@@ -95,33 +127,40 @@ fn staged_upgrade_and_rollback() -> Result<()> {
         anyhow::bail!("Simulated spawn failure")
     });
     assert!(fail.is_err() && reached && old_active() && path.is_file());
-    let mut child = None;
+    use std::os::windows::io::AsHandle;
+    let mut launched = None;
     activate(&root, old, &path, &candidate, |folder| {
-        child = Some(Command::new(folder.join("Smiley.exe")).spawn()?);
-        Ok(())
+        let role = trial_role(folder, "Smiley.exe")?;
+        let process = role.0.as_ref().unwrap();
+        launched = Some((process.id(), process.as_handle().try_clone_to_owned()?));
+        Ok(vec![role])
     })?;
     assert!(!path.exists());
     assert_eq!(fs::read_to_string(&pointer)?, VERSION);
     drop(guard);
-    let mut child = child.unwrap();
+    let (child_pid, child) = launched.unwrap();
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
     for _ in 0..80 {
         let h = unsafe { FindWindowW(crate::control::ui_name().as_ptr(), null()) };
         let mut pid = 0;
         if !h.is_null()
             && unsafe { GetWindowThreadProcessId(h, &mut pid) } != 0
-            && pid == child.id()
+            && pid == child_pid
             && unsafe { IsWindowVisible(h) } != 0
         {
             unsafe {
                 PostMessageW(h, WM_CLOSE, 0, 0);
             }
-            ensure!(child.wait()?.success(), "Manager failed");
+            ensure!(
+                unsafe { WaitForSingleObject(child.as_raw_handle(), 5000) } == WAIT_OBJECT_0,
+                "Manager did not exit"
+            );
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(100));
     }
-    let _ = child.kill();
-    let _ = child.wait();
+    unsafe {
+        windows_sys::Win32::System::Threading::TerminateProcess(child.as_raw_handle(), 1);
+    }
     anyhow::bail!("Updated manager did not open")
 }

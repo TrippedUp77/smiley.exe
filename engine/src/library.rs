@@ -13,7 +13,9 @@ use std::{
 use windows_sys::Win32::Storage::FileSystem::*;
 
 mod removal;
+mod starters;
 pub use removal::{LibraryEdit, remove_import};
+pub use starters::seed_raptors;
 
 pub fn home() -> PathBuf {
     env::var_os("SMILEY_HOME")
@@ -115,10 +117,22 @@ pub struct Config {
     pub fullscreen: u8,
     pub pointer: u8,
     pub slow_input: bool,
+    // Preserve fields written by a newer compatible manager.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 impl Config {
-    pub fn load() -> Self {
-        read_json(&home().join("settings.json")).unwrap_or_default()
+    pub fn load() -> Result<Self> {
+        Self::read_at(&home().join("settings.json"))
+    }
+    pub(crate) fn read_at(path: &Path) -> Result<Self> {
+        // Defaults are only correct for a genuinely absent file. If a file
+        // disappears after this check or cannot be parsed, do not overwrite it.
+        match fs::symlink_metadata(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(e).context("Cannot inspect settings.json"),
+            Ok(_) => read_json(path).context("Cannot read settings.json; prior settings preserved"),
+        }
     }
     pub fn save(&self) -> Result<()> {
         save("settings.json", &serde_json::to_vec_pretty(self)?)

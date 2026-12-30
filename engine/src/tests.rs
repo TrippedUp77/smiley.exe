@@ -239,12 +239,12 @@ fn removal_is_scoped_and_recovers_from_lock() {
         .open(&item.entry)
         .unwrap();
     assert!(remove_import(&item.id).is_err());
-    assert_eq!(Config::load().selected, item.id);
-    assert_eq!(Config::load().trusted, cfg.trusted);
+    assert_eq!(Config::load().unwrap().selected, item.id);
+    assert_eq!(Config::load().unwrap().trusted, cfg.trusted);
     assert!(item.entry.is_file());
     drop(guard);
     remove_import(&item.id).unwrap();
-    let cfg = Config::load();
+    let cfg = Config::load().unwrap();
     assert!(cfg.selected.is_empty() && cfg.slow_input);
     assert_eq!(cfg.trusted, vec![other.id.clone()]);
     assert_eq!(items().len(), 1);
@@ -267,7 +267,7 @@ fn removal_is_scoped_and_recovers_from_lock() {
     source.write("index.html", "first");
     import(&source.0, true).unwrap();
     assert!(Item::load(&item.id).is_ok());
-    assert!(!Config::load().trusted.contains(&item.id));
+    assert!(!Config::load().unwrap().trusted.contains(&item.id));
 }
 
 #[test]

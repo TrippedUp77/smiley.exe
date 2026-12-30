@@ -257,7 +257,9 @@ impl Library {
             .collect();
         self.grid.tags = self.entries.iter().map(Tag::load).collect();
         self.grid.cache.clear();
-        self.grid.active = Config::load().selected;
+        if let Ok(c) = Config::load() {
+            self.grid.active = c.selected;
+        }
         self.selected = self
             .entries
             .iter()

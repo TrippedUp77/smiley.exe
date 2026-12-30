@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last updated: December 29, 2026 (0.4.1 RC7 candidate)**
+**Last updated: December 30, 2026 (0.4.1 stable)**
 
 Smiley is a local-first, open-source Windows wallpaper engine. Its purpose is to display and manage wallpapers, not collect information about the people using it.
 
@@ -20,7 +20,7 @@ You control the library, including deletion of imported copies and their associa
 
 ## Internet connections
 
-Installed Smiley copies check the official public [GitHub releases](https://github.com/TrippedUp77/smiley.exe/releases) on startup and at most once per hour while running. These are HTTPS requests for release metadata; the updater does not send your local library or diagnostics. Ordinary connection information, such as an IP address, is processed by GitHub under its own [privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
+Installed Smiley copies check the official public [GitHub releases](https://github.com/TrippedUp77/smiley.exe/releases) on startup and at most once per hour while running. These are HTTPS requests for release metadata, which may include a separate stable-release lookup; the updater does not send your local library or diagnostics. Ordinary connection information, such as an IP address, is processed by GitHub under its own [privacy statement](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement).
 
 Installed copies automatically download eligible installers from GitHub over HTTPS. At the next normal start after Smiley has fully exited, a pending update triggers an additional GitHub metadata request to verify the release before automatic installation. Manual checks and installation remain available. Portable copies skip automatic updates.
 

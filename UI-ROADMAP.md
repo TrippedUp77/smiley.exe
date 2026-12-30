@@ -1,6 +1,6 @@
 # smiley.exe 0.4.0-rc.1 roadmap
 
-Implemented in the existing native project. See AFTER-ACTION.md for checks, measurements and remaining validation.
+Historical engineering roadmap and validation log for the 0.4.0 release candidates. See CHANGELOG.md and AFTER-ACTION.md for the stable release scope and remaining validation.
 
 ## Library and usability
 

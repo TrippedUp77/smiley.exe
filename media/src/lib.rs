@@ -39,7 +39,7 @@ pub fn create(kind: &str) -> Result<(HWND, Item)> {
         CoInitializeEx(null(), COINIT_APARTMENTTHREADED as _);
         let item = Item::load(&std::env::args().nth(1).unwrap_or_default())?;
         ensure!(item.backend() == kind, "Wrong player");
-        item.authorized(&Config::load())?;
+        item.authorized(&Config::load()?)?;
         let wc = WNDCLASSW {
             hInstance: GetModuleHandleW(null()),
             lpfnWndProc: Some(proc),

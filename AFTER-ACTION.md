@@ -1,4 +1,10 @@
-# RC7 regression pass
+# Validation history
+
+## 0.4.1 stable scope
+
+The stable package uses the hardening changes reviewed after RC7. The release checks cover the versioned Windows resources and archive checksums, bundled starter import and retry, setting preservation and host recovery unit cases, stable-release selection, atomic launcher publication, and the isolated packaged startup handoff. Test scripts are provided with the source. The original RC7 results below are historical; the [benchmark measurements](BENCHMARK.md) have not been repeated for stable 0.4.1. Physical hardware, sleep/wake, sign-in, multi-monitor compatibility and extended desktop soak are distinct from these checks.
+
+# RC7 regression pass (historical)
 
 The candidate was developed in a local clone of RC6 (e907f26). See RELIABILITY.md in the source workspace for pre-edit observations and the final validation report beside the packages. This is an unpublished engineering build for owner review. No candidate was installed into the normal profile.
 

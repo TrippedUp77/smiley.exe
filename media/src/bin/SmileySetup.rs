@@ -154,6 +154,47 @@ fn migrate_links(dir: &std::path::Path, root: &std::path::Path) -> (u32, u32) {
     }
     (migrated, unavailable)
 }
+// A crash may strand a private staging file, but never a half-written shortcut target.
+// Publication must not replace a file created by a concurrent setup or the user.
+fn publish_launcher(
+    dest: &std::path::Path,
+    expected: &str,
+    write: impl FnOnce(&mut fs::File) -> Result<()>,
+) -> Result<()> {
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_WRITE_THROUGH, MoveFileExW};
+    let dir = dest.parent().context("Missing launcher directory")?;
+    let temp = dir.join(format!(
+        ".smiley-launcher-{}-{}.tmp",
+        std::process::id(),
+        std::time::UNIX_EPOCH.elapsed()?.as_nanos()
+    ));
+    let mut f = fs::File::create_new(&temp)?;
+    let result = (|| -> Result<()> {
+        write(&mut f)?;
+        f.sync_all()?;
+        drop(f);
+        ensure!(
+            hash_file(&temp)?.eq_ignore_ascii_case(expected),
+            "Stable launcher copy failed"
+        );
+        if unsafe {
+            MoveFileExW(
+                wide(&temp.to_string_lossy()).as_ptr(),
+                wide(&dest.to_string_lossy()).as_ptr(),
+                MOVEFILE_WRITE_THROUGH,
+            )
+        } == 0
+        {
+            return Err(std::io::Error::last_os_error())
+                .context("Could not publish stable launcher; existing file preserved");
+        }
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temp);
+    }
+    result
+}
 fn stable_launchers(root: &std::path::Path, payload: &[u8], sums: &str) -> Result<()> {
     use std::io::Write;
     use std::os::windows::fs::MetadataExt;
@@ -192,17 +233,7 @@ fn stable_launchers(root: &std::path::Path, payload: &[u8], sums: &str) -> Resul
                 known.eq_ignore_ascii_case(&hash),
                 "Previous stable launcher is missing. Restore it before upgrading."
             );
-            let mut f = fs::File::create_new(&dest)?;
-            if let Err(e) = f.write_all(payload).and_then(|_| f.sync_all()) {
-                drop(f);
-                let _ = fs::remove_file(&dest);
-                return Err(e.into());
-            }
-            drop(f);
-            ensure!(
-                hash_file(&dest)?.eq_ignore_ascii_case(&known),
-                "Stable launcher copy failed"
-            );
+            publish_launcher(&dest, &known, |f| Ok(f.write_all(payload)?))?;
         }
     }
     if !manifest.try_exists()? {
@@ -293,6 +324,8 @@ fn install() -> Result<String> {
         "smiley-web.exe",
         "smileyctl.exe",
         "WebView2Loader.dll",
+        "DinoEye-Amber-DX12-InputFix.zip",
+        "Red-Iris-Raptor-DX12-InputFix.zip",
         "THIRD-PARTY.txt",
         "README.md",
         "CHANGELOG.md",
@@ -305,7 +338,7 @@ fn install() -> Result<String> {
         let src = payload(&dir, name)?;
         let dest = folder.join(name);
         let hash = hash_bytes(&src);
-        if name.ends_with(".exe") || name.ends_with(".dll") {
+        if name.ends_with(".zip") || name.ends_with(".exe") || name.ends_with(".dll") {
             ensure!(
                 sums.lines()
                     .any(|s| s.eq_ignore_ascii_case(&format!("{hash}  {name}"))),
@@ -414,5 +447,44 @@ fn main() {
         if result.is_err() {
             std::process::exit(1);
         }
+    }
+}
+
+#[cfg(test)]
+mod launcher_repair_tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn interrupted_fresh_launcher_publication_retries_without_overwriting_conflicts() -> Result<()>
+    {
+        let root = env::temp_dir().join(format!(
+            "smiley-setup-test-{}-{}",
+            std::process::id(),
+            std::time::UNIX_EPOCH.elapsed()?.as_nanos()
+        ));
+        fs::create_dir(&root)?;
+        let dest = root.join("Smiley.exe");
+        let bytes = b"complete launcher payload";
+        let hash = hash_bytes(bytes);
+        let sums = format!("{hash}  smiley-launcher.exe");
+        let result = publish_launcher(&dest, &hash, |f| {
+            f.write_all(&bytes[..3])?;
+            assert!(!dest.try_exists()?);
+            anyhow::bail!("interrupted")
+        });
+        assert!(result.is_err() && !dest.try_exists()?);
+        // A hard termination can leave a staging file; future setups ignore it.
+        fs::write(root.join(".smiley-launcher-abandoned.tmp"), &bytes[..3])?;
+        stable_launchers(&root, bytes, &sums)?;
+        assert_eq!(fs::read(&dest)?, bytes);
+        assert_eq!(fs::read(root.join("smiley-host.exe"))?, bytes);
+        assert_eq!(fs::read_to_string(root.join("launcher.sha256"))?, hash);
+        fs::write(&dest, b"unrelated existing file")?;
+        assert!(publish_launcher(&dest, &hash, |f| Ok(f.write_all(bytes)?)).is_err());
+        assert!(stable_launchers(&root, bytes, &sums).is_err());
+        assert_eq!(fs::read(&dest)?, b"unrelated existing file");
+        fs::remove_dir_all(root)?;
+        Ok(())
     }
 }

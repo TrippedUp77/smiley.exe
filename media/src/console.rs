@@ -110,7 +110,9 @@ fn sky(dc: HDC, r: RECT, d: i32) {
 impl Library {
     pub fn read_status(&mut self, h: HWND) {
         self.grid.rows = None;
-        self.grid.active = Config::load().selected;
+        if let Ok(c) = Config::load() {
+            self.grid.active = c.selected;
+        }
         self.grid.status = if host().is_null() {
             "Host offline".into()
         } else {

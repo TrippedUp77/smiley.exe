@@ -37,7 +37,7 @@ fn main() -> anyhow::Result<()> {
         ),
         "select" => {
             let item = Item::load(&args.next().context("Expected full ID")?)?;
-            let mut c = Config::load();
+            let mut c = Config::load()?;
             for a in args {
                 match a.as_str() {
                     "--trust-this-digest" => c.trusted.push(item.id.clone()),

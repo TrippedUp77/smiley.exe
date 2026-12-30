@@ -1,7 +1,14 @@
 //! Only the first normal launch after both roles exit can activate a staged update.
 use super::*;
 use crate::installation::{self, POINTER, atomic_write};
-use std::{os::windows::fs::OpenOptionsExt, path::Path};
+use std::{
+    os::windows::{
+        fs::OpenOptionsExt,
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+    },
+    path::Path,
+    process::Child,
+};
 use windows_sys::Win32::{
     Foundation::{ERROR_ALREADY_EXISTS, GetLastError},
     Storage::FileSystem::FILE_SHARE_READ,
@@ -72,7 +79,130 @@ pub(super) fn verify_file(path: &Path, release: &Release) -> Result<fs::File> {
 }
 
 pub struct Startup {
-    _lock: super::CheckLock,
+    _lock: Option<super::CheckLock>,
+    ready: Option<OwnedHandle>,
+}
+const TRIAL_ARG: &str = "--smiley-update-trial=";
+const READY_MS: u32 = 15_000;
+
+fn trial_event_name(role: &str, token: &str) -> Result<Vec<u16>> {
+    ensure!(
+        matches!(role, "Smiley.exe" | "smiley-host.exe")
+            && token.len() == 40
+            && token.bytes().all(|c| c.is_ascii_hexdigit()),
+        "Invalid update handoff"
+    );
+    Ok(wide(&format!(r"Local\Smiley.UpdateTrial.{role}.{token}")))
+}
+
+fn trial_startup(role: &str, token: &str) -> Result<Startup> {
+    use windows_sys::Win32::System::Threading::{EVENT_MODIFY_STATE, OpenEventW};
+    let event_name = trial_event_name(role, token)?;
+    let root = installation::root()?.canonicalize()?;
+    let folder = root.join(VERSION).canonicalize()?;
+    let intended = folder.join(role).canonicalize()?;
+    ensure!(
+        folder.parent() == Some(root.as_path())
+            && intended.parent() == Some(folder.as_path())
+            && std::env::current_exe()?.canonicalize()? == intended,
+        "Unrecognised update trial executable"
+    );
+    let raw = unsafe { OpenEventW(EVENT_MODIFY_STATE, 0, event_name.as_ptr()) };
+    ensure!(!raw.is_null(), "Update handoff is no longer active");
+    // The updating parent owns the normal startup mutex for this whole trial.
+    // Only its expressly launched role uses this event; children do not inherit
+    // a process-wide opt-out, and ordinary launches still serialize and forward.
+    Ok(Startup {
+        _lock: None,
+        ready: Some(unsafe { OwnedHandle::from_raw_handle(raw) }),
+    })
+}
+
+pub(super) struct TrialChild(Option<Child>);
+impl Drop for TrialChild {
+    fn drop(&mut self) {
+        // Never terminate by name or PID lookup, only the child we spawned.
+        // A later role, readiness, or pointer write can still fail.
+        if let Some(child) = &mut self.0
+            && child.try_wait().ok().flatten().is_none()
+            && child.kill().is_ok()
+        {
+            let _ = child.wait();
+        }
+    }
+}
+impl TrialChild {
+    fn check_alive(&mut self) -> Result<()> {
+        ensure!(
+            self.0
+                .as_mut()
+                .context("Missing update process")?
+                .try_wait()?
+                .is_none(),
+            "Updated process exited before activation"
+        );
+        Ok(())
+    }
+}
+fn await_ready(child: &mut TrialChild, event: &OwnedHandle, timeout: u32) -> Result<()> {
+    use windows_sys::Win32::System::Threading::WaitForMultipleObjects;
+    let handles = [
+        child.0.as_ref().context("Missing child")?.as_raw_handle(),
+        event.as_raw_handle(),
+    ];
+    match unsafe { WaitForMultipleObjects(2, handles.as_ptr(), 0, timeout) } {
+        n if n == WAIT_OBJECT_0 + 1 => child.check_alive(),
+        WAIT_OBJECT_0 => anyhow::bail!("Updated role exited before signalling readiness"),
+        windows_sys::Win32::Foundation::WAIT_TIMEOUT => {
+            anyhow::bail!("Updated role did not become ready in time")
+        }
+        _ => Err(std::io::Error::last_os_error()).context("Cannot wait for update readiness"),
+    }
+}
+pub(super) fn trial_role(folder: &Path, role: &str) -> Result<TrialChild> {
+    use windows_sys::Win32::System::Threading::CreateEventW;
+    let token = format!(
+        "{:08x}{:032x}",
+        std::process::id(),
+        UNIX_EPOCH.elapsed()?.as_nanos()
+    );
+    let event_name = trial_event_name(role, &token)?;
+    let raw = unsafe { CreateEventW(null(), 1, 0, event_name.as_ptr()) };
+    ensure!(!raw.is_null(), "Cannot create update readiness event");
+    let exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
+    let event = unsafe { OwnedHandle::from_raw_handle(raw) };
+    ensure!(!exists, "Update handoff already exists");
+    let mut child = TrialChild(Some(
+        Command::new(folder.join(role))
+            .arg(format!("{TRIAL_ARG}{token}"))
+            .spawn()?,
+    ));
+    await_ready(&mut child, &event, READY_MS)?;
+    Ok(child)
+}
+// Pointer publication is the commit, not a prerequisite for trying the child.
+// On any earlier failure the old pointer is untouched. Uncommitted child
+// handles own and cancel only those processes that participated in this trial.
+fn select_when_ready(
+    pointer: &Path,
+    old: &str,
+    next: &str,
+    launch: impl FnOnce() -> Result<Vec<TrialChild>>,
+) -> Result<()> {
+    let mut children = launch()?;
+    ensure!(!children.is_empty(), "No updated roles were launched");
+    for child in &mut children {
+        child.check_alive()?;
+    }
+    ensure!(
+        fs::read_to_string(pointer)?.trim() == old,
+        "Launcher selection changed"
+    );
+    atomic_write(pointer, next.as_bytes()).context("Could not publish the ready version")?;
+    for mut child in children {
+        drop(child.0.take());
+    }
+    Ok(())
 }
 impl Startup {
     pub(super) fn reserve() -> Result<Self> {
@@ -82,8 +212,37 @@ impl Startup {
             r"Local\Smiley.Start.1"
         };
         Ok(Self {
-            _lock: lock_named(name, 30000)?.context("Another installation is still in progress")?,
+            _lock: Some(
+                lock_named(name, 65000)?.context("Another installation is still in progress")?,
+            ),
+            ready: None,
         })
+    }
+    // Called just after acquiring the role mutex. Normal startups release the
+    // reservation exactly as before and never create or poll a readiness event.
+    pub fn claim_role(self) -> impl FnOnce() -> Result<()> {
+        let ready = self.ready;
+        drop(self._lock);
+        move || {
+            if let Some(event) = ready {
+                ensure!(
+                    unsafe {
+                        windows_sys::Win32::System::Threading::SetEvent(event.as_raw_handle())
+                    } != 0,
+                    "Cannot signal update readiness"
+                );
+                // Do not enter the normal message loop while selection is provisional.
+                // If the coordinator dies, its mutex is abandoned: exit unless the
+                // durable pointer had already committed us.
+                let _committed = Self::reserve()?;
+                let root = installation::root()?;
+                ensure!(
+                    fs::read_to_string(root.join(POINTER))?.trim() == VERSION,
+                    "Update trial was not committed"
+                );
+            }
+            Ok(())
+        }
     }
 }
 fn closed() -> bool {
@@ -119,7 +278,7 @@ pub(super) fn activate(
     old: &str,
     path: &Path,
     release: &Release,
-    launch: impl FnOnce(&Path) -> Result<()>,
+    launch: impl FnOnce(&Path) -> Result<Vec<TrialChild>>,
 ) -> Result<()> {
     let next = release.version();
     ensure!(
@@ -136,7 +295,6 @@ pub(super) fn activate(
     let pinned = verify_file(path, release)?;
     // Setup copies and verifies a side-by-side version only. It never touches
     // existing launcher files, the selection pointer, shortcuts or user data.
-    use std::os::windows::io::AsRawHandle;
     let mut setup = Command::new(path)
         .args(["--quiet", "--stage-only"])
         .spawn()?;
@@ -167,11 +325,7 @@ pub(super) fn activate(
         fs::read_to_string(&pointer)?.trim() == old && closed(),
         "Launch state changed"
     );
-    atomic_write(&pointer, next.as_bytes())?;
-    if let Err(error) = launch(&folder) {
-        atomic_write(&pointer, old.as_bytes()).context("Could not restore launcher selection")?;
-        return Err(error);
-    }
+    select_when_ready(&pointer, old, next, || launch(&folder))?;
     let _ = fs::remove_file(path);
     Ok(())
 }
@@ -186,16 +340,18 @@ fn attempt(name: &str) -> Result<bool> {
     let root = installation::root()?;
     let offer = fresh_offer()?;
     activate(&root, VERSION, &path, &offer, |folder| {
-        Command::new(folder.join(name))
-            .args(std::env::args_os().skip(1))
-            .spawn()?;
-        Ok(())
+        Ok(vec![trial_role(folder, name)?])
     })?;
     Ok(true)
 }
 // Hold the startup reservation until the caller has acquired its role mutex.
 // Permanent launchers remain unchanged, including those installed before RC7.
 pub fn begin(name: &str) -> Result<Option<Startup>> {
+    if let Some(arg) = std::env::args_os().nth(1)
+        && let Some(token) = arg.to_str().and_then(|s| s.strip_prefix(TRIAL_ARG))
+    {
+        return Ok(Some(trial_startup(name, token)?));
+    }
     let guard = Startup::reserve()?;
     if installation::forward_if_redirected(name)? {
         return Ok(None);

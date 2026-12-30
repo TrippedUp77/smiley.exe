@@ -16,12 +16,32 @@ use windows_sys::{
     core::w,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PointerMode {
+    None,
+    Move,
+    MoveAndClick,
+}
+impl PointerMode {
+    pub fn listen(self, policy: u8, paused: bool, placed: bool) -> bool {
+        self != Self::None && policy != 2 && !paused && placed
+    }
+    pub fn for_backend(kind: &str, native_clicks: bool) -> Self {
+        match kind {
+            "Web" => Self::MoveAndClick,
+            "Native" if native_clicks => Self::MoveAndClick,
+            "Native" => Self::Move,
+            _ => Self::None,
+        }
+    }
+}
+
 pub struct Player {
     job: HANDLE,
     pub process: HANDLE,
     pub id: u32,
     pub window: HWND,
-    pub clicks: bool,
+    pub pointer_mode: PointerMode,
     pub started: Instant,
 }
 impl Drop for Player {
@@ -52,7 +72,7 @@ impl Player {
             stopped
         }
     }
-    pub fn launch(exe: &Path, args: &str, dir: &Path, clicks: bool) -> Result<Self> {
+    pub fn launch(exe: &Path, args: &str, dir: &Path, pointer_mode: PointerMode) -> Result<Self> {
         unsafe {
             let started = Instant::now();
             let path = exe.to_str().context("Invalid executable path")?;
@@ -68,7 +88,7 @@ impl Player {
                 process: null_mut(),
                 id: 0,
                 window: null_mut(),
-                clicks,
+                pointer_mode,
                 started,
             };
             let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
@@ -156,7 +176,8 @@ impl Player {
     }
     pub fn pointer(&self, mut p: POINT, down: bool) {
         unsafe {
-            if self.window.is_null()
+            if self.pointer_mode == PointerMode::None
+                || self.window.is_null()
                 || pid(self.window) != self.id
                 || ScreenToClient(self.window, &mut p) == 0
             {
@@ -169,7 +190,7 @@ impl Player {
             }
             let pos = (p.x | (p.y << 16)) as isize;
             PostMessageW(self.window, WM_MOUSEMOVE, 0, pos);
-            if self.clicks && down {
+            if self.pointer_mode == PointerMode::MoveAndClick && down {
                 PostMessageW(self.window, WM_LBUTTONDOWN, 1, pos);
                 PostMessageW(self.window, WM_LBUTTONUP, 0, pos);
             }
@@ -180,7 +201,7 @@ pub fn selftest() -> Result<()> {
     let d = desktop(true)?;
     let r = monitors()[0].1;
     let exe = std::env::current_exe()?;
-    let mut player = Player::launch(&exe, "fixture", exe.parent().unwrap(), false)?;
+    let mut player = Player::launch(&exe, "fixture", exe.parent().unwrap(), PointerMode::Move)?;
     while !player.find()? {
         thread::sleep(Duration::from_millis(30))
     }

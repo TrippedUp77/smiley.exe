@@ -19,7 +19,7 @@ $env:CARGO_ENCODED_RUSTFLAGS=$flags -join [char]31
 Invoke-BuildStep fmt --all '--' --check
 Invoke-BuildStep clippy --all-targets --locked '--' -D warnings
 Invoke-BuildStep test --release --locked -p smiley --lib --bin smiley-host
-Invoke-BuildStep test --release --locked -p smiley-media --bin Smiley
+Invoke-BuildStep test --release --locked -p smiley-media --bin Smiley --bin SmileySetup
 Invoke-BuildStep build --release --locked --workspace --bins
 $version=[regex]::Match((Get-Content "$PSScriptRoot\media\Cargo.toml" -Raw),'(?m)^version\s*=\s*"([^"]+)"').Groups[1].Value
 if (!$version){throw 'Missing release version'}
@@ -35,6 +35,10 @@ $loader=Join-Path (Split-Path $sys.manifest_path) 'x64\WebView2Loader.dll'
 Copy-Item -LiteralPath $loader -Destination $dir
 Copy-Item -LiteralPath $loader -Destination (Join-Path $target 'release')
 Copy-Item -LiteralPath 'assets\Smiley.ico' -Destination $dir
+foreach($zip in 'DinoEye-Amber-DX12-InputFix.zip','Red-Iris-Raptor-DX12-InputFix.zip'){
+ Copy-Item "assets\raptors\$zip" -Destination $dir
+ Copy-Item "assets\raptors\$zip" -Destination (Join-Path $target 'release')
+}
 $notices=foreach($pkg in $meta.packages | Sort-Object name,version){
  if (!$pkg.source){continue}
  "## $($pkg.name) $($pkg.version)  $($pkg.license)"
@@ -46,9 +50,9 @@ $notices | Set-Content "$dir\THIRD-PARTY.txt" -Encoding utf8
 foreach($file in 'README.md','COMPATIBILITY.md','AFTER-ACTION.md','CHANGELOG.md','BENCHMARK.md','UI-ROADMAP.md','PRIVACY.md','SECURITY.md'){
  if(Test-Path $file){Copy-Item -LiteralPath $file -Destination $dir}
 }
-Get-ChildItem -LiteralPath $dir -File | Where-Object Extension -In '.dll','.exe' | Get-FileHash | ForEach-Object {"$($_.Hash)  $(Split-Path $_.Path -Leaf)"} | Set-Content "$dir\SHA256SUMS.txt"
+Get-ChildItem -LiteralPath $dir -File | Where-Object Extension -In '.dll','.exe','.zip' | Get-FileHash | ForEach-Object {"$($_.Hash)  $(Split-Path $_.Path -Leaf)"} | Set-Content "$dir\SHA256SUMS.txt"
 & "$PSScriptRoot\Test-Release.ps1" -Bin $dir.FullName -Version $version
-$allowed=@('Smiley.exe','SmileySetup.exe','smiley-host.exe','smileyctl.exe','smiley-launcher.exe','smiley-image.exe','smiley-video.exe','smiley-web.exe','WebView2Loader.dll','Smiley.ico','THIRD-PARTY.txt','SHA256SUMS.txt','README.md','COMPATIBILITY.md','AFTER-ACTION.md','CHANGELOG.md','BENCHMARK.md','UI-ROADMAP.md','PRIVACY.md','SECURITY.md')
+$allowed=@('DinoEye-Amber-DX12-InputFix.zip','Red-Iris-Raptor-DX12-InputFix.zip','Smiley.exe','SmileySetup.exe','smiley-host.exe','smileyctl.exe','smiley-launcher.exe','smiley-image.exe','smiley-video.exe','smiley-web.exe','WebView2Loader.dll','Smiley.ico','THIRD-PARTY.txt','SHA256SUMS.txt','README.md','COMPATIBILITY.md','AFTER-ACTION.md','CHANGELOG.md','BENCHMARK.md','UI-ROADMAP.md','PRIVACY.md','SECURITY.md')
 if(Get-ChildItem $dir -Force|Where-Object Name -notin $allowed){throw "Unexpected portable package contents"}
 $env:SMILEY_BUNDLE_DIR=$dir.FullName
 try {

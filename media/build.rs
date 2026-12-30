@@ -29,6 +29,8 @@ fn main() {
             "smiley-web.exe",
             "smileyctl.exe",
             "WebView2Loader.dll",
+            "DinoEye-Amber-DX12-InputFix.zip",
+            "Red-Iris-Raptor-DX12-InputFix.zip",
             "THIRD-PARTY.txt",
             "README.md",
             "CHANGELOG.md",

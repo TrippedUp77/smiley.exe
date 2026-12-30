@@ -4,7 +4,7 @@ use smiley::{
     control::*,
     desktop::*,
     library::*,
-    player::Player,
+    player::{Player, PointerMode},
     properties::{CHANGE, CHANGED},
 };
 use std::{
@@ -233,6 +233,11 @@ struct Host {
     request: isize,
     acknowledged: isize,
     ready: bool,
+    config_loaded: bool,
+    // Keep the token separate from request: an old live player must never
+    // acknowledge an Apply whose new settings have not yet been read.
+    config_retry: Option<(Instant, isize)>,
+    config_backoff_ms: u32,
 }
 impl Host {
     fn report(&mut self, s: String) {
@@ -298,17 +303,39 @@ impl Host {
             }
         }
     }
-    fn reload(&mut self) -> bool {
-        self.reload_config(read_json(&home().join("settings.json")))
+    fn reload(&mut self, token: isize) -> bool {
+        let result = if !self.config_loaded && token == 0 {
+            // A fresh standalone host can legitimately start with no file.
+            Config::load()
+        } else {
+            read_json(&home().join("settings.json"))
+        };
+        self.reload_config(result, token, Instant::now())
     }
-    fn reload_config(&mut self, config: Result<Config>) -> bool {
+    fn retry_due(&self, now: Instant) -> Option<isize> {
+        self.config_retry
+            .filter(|(at, _)| *at <= now)
+            .map(|(_, token)| token)
+    }
+    fn wait_for_config(&self, now: Instant, wait: u32) -> u32 {
+        self.config_retry.map_or(wait, |(at, _)| {
+            wait.min(at.saturating_duration_since(now).as_millis().max(1) as u32)
+        })
+    }
+    fn reload_config(&mut self, config: Result<Config>, token: isize, now: Instant) -> bool {
         self.request = 0;
         // Never confuse a failed read (e.g. a temporary sharing violation or
         // malformed JSON) with an intentional, valid empty selection.
         // The last accepted settings and player remain in service.
         let Ok(c) = config else {
+            let delay = self.config_backoff_ms.max(250);
+            self.config_retry = Some((now + Duration::from_millis(delay.into()), token));
+            self.config_backoff_ms = (delay * 2).min(30_000);
             return false;
         };
+        self.config_retry = None;
+        self.config_backoff_ms = 0;
+        self.config_loaded = true;
         let changed = self.config.screen != c.screen
             || self.config.selected != c.selected
             || self.config.trusted.contains(&c.selected) != c.trusted.contains(&c.selected);
@@ -319,7 +346,10 @@ impl Host {
         self.config = c;
         self.failures = 0;
         self.retry = None;
-        self.started = Some(Instant::now());
+        self.started = Some(now);
+        if released {
+            self.request = token;
+        }
         released
     }
     fn stop(&mut self) -> bool {
@@ -331,6 +361,10 @@ impl Host {
         released
     }
     fn sync(&mut self) -> Result<u32> {
+        if !self.config_loaded {
+            self.report("Waiting to read settings; retrying".into());
+            return Ok(INFINITE);
+        }
         let cfg = &self.config;
         if cfg.selected.is_empty() {
             self.stop();
@@ -395,7 +429,7 @@ impl Host {
                     &item.entry,
                     item.info.arguments.as_deref().unwrap_or(""),
                     &item.base,
-                    item.clicks(),
+                    PointerMode::for_backend("Native", item.clicks()),
                 )?,
                 kind => {
                     let exe = binary(&format!("smiley-{}", kind.to_lowercase()));
@@ -403,7 +437,7 @@ impl Host {
                         &exe,
                         &item.id,
                         exe.parent().context("Missing player folder")?,
-                        kind == "Web",
+                        PointerMode::for_backend(kind, false),
                     )?
                 }
             };
@@ -474,6 +508,9 @@ impl Host {
         Ok(3000)
     }
     fn check(&mut self) -> u32 {
+        if let Some(token) = self.retry_due(Instant::now()) {
+            self.reload(token);
+        }
         let wait = match self.sync() {
             Ok(ms) => ms,
             Err(e) => {
@@ -494,12 +531,19 @@ impl Host {
             }
         };
         self.flush_status();
-        self.wait_for_status(Instant::now(), wait)
+        let now = Instant::now();
+        self.wait_for_config(now, self.wait_for_status(now, wait))
+    }
+    fn wants_pointer(&self) -> bool {
+        self.player.as_ref().is_some_and(|p| {
+            p.pointer_mode
+                .listen(self.config.pointer, self.paused, self.placed.is_some())
+        })
     }
     fn input(&mut self, b: isize) {
         unsafe {
             let Some(player) = &self.player else { return };
-            if self.config.pointer == 2 || self.paused || self.placed.is_none() {
+            if !self.wants_pointer() {
                 return;
             }
             let mut raw = RAWINPUT::default();
@@ -568,7 +612,7 @@ fn run(startup: smiley::updates::Startup) -> Result<()> {
         if lock.is_null() || GetLastError() == ERROR_ALREADY_EXISTS {
             return Ok(());
         }
-        drop(startup);
+        let ready = startup.claim_role();
         let wc = WNDCLASSW {
             lpfnWndProc: Some(proc),
             lpszClassName: name.as_ptr(),
@@ -629,13 +673,16 @@ fn run(startup: smiley::updates::Startup) -> Result<()> {
         start_silent_check();
         SetTimer(h, UPDATE_TIMER, UPDATE_HOUR_MS, None);
         let mut state = Host::default();
-        let loaded = state.reload();
-        if loaded && std::env::args().nth(1).as_deref() == Some("--apply") {
-            state.request = std::env::args()
+        let token = if std::env::args().nth(1).as_deref() == Some("--apply") {
+            std::env::args()
                 .nth(2)
                 .and_then(|s| s.parse().ok())
-                .unwrap_or_default();
-        }
+                .unwrap_or_default()
+        } else {
+            0
+        };
+        state.reload(token);
+        ready()?;
         let mut tick = true;
         let mut listening = false;
         'main: loop {
@@ -645,7 +692,7 @@ fn run(startup: smiley::updates::Startup) -> Result<()> {
                 if wait != INFINITE {
                     SetTimer(h, 1, wait, None);
                 }
-                let want = state.config.pointer != 2 && state.player.is_some() && !state.paused;
+                let want = state.wants_pointer();
                 if listening != want {
                     let device = if want {
                         raw
@@ -708,12 +755,10 @@ fn run(startup: smiley::updates::Startup) -> Result<()> {
                         }
                         match m.wParam {
                             APPLY => {
-                                if state.reload() {
-                                    state.request = m.lParam;
-                                }
+                                state.reload(m.lParam);
                             }
                             RELOAD => {
-                                if state.reload() {
+                                if state.reload(0) {
                                     confirm_reload(m.lParam);
                                 }
                             }
@@ -896,6 +941,63 @@ mod lifecycle_tests {
     }
 
     #[test]
+    fn cold_read_recovers_and_only_the_latest_apply_token_can_be_acknowledged() {
+        let mut state = Host::default();
+        let mut now = Instant::now();
+        let fail = || Err(anyhow::anyhow!("sharing violation"));
+        assert!(!state.reload_config(fail(), 41, now));
+        assert!(!state.config_loaded);
+        assert_eq!(state.request, 0);
+        assert_eq!(state.wait_for_config(now, INFINITE), 250);
+        assert_eq!(state.retry_due(now), None);
+        now += Duration::from_millis(250);
+        assert_eq!(state.retry_due(now), Some(41));
+        for _ in 0..12 {
+            assert!(!state.reload_config(fail(), 42, now));
+            let wait = state.wait_for_config(now, INFINITE);
+            assert!((250..=30_000).contains(&wait));
+            assert_eq!(state.retry_due(now), None);
+            now += Duration::from_millis(wait.into());
+            assert_eq!(state.retry_due(now), Some(42));
+        }
+        assert_eq!(state.config_backoff_ms, 30_000);
+        assert!(state.reload_config(
+            Ok(Config {
+                selected: "pending".into(),
+                ..Default::default()
+            }),
+            42,
+            now
+        ));
+        assert!(state.config_loaded);
+        assert_eq!(state.config.selected, "pending");
+        assert_eq!(state.request, 42);
+        assert_eq!(state.wait_for_config(now, INFINITE), INFINITE);
+        assert_eq!(state.retry_due(now + Duration::from_secs(60)), None);
+    }
+
+    #[test]
+    fn only_interactive_active_players_receive_pointer_input() {
+        use PointerMode::*;
+        for (kind, clicks, expected) in [
+            ("Native", false, Move),
+            ("Native", true, MoveAndClick),
+            ("Web", false, MoveAndClick),
+            ("Image", true, None),
+            ("Video", true, None),
+            ("Archive", true, None),
+        ] {
+            let mode = PointerMode::for_backend(kind, clicks);
+            assert_eq!(mode, expected);
+            assert_eq!(mode.listen(0, false, true), mode != None);
+            assert_eq!(mode.listen(1, false, true), mode != None);
+            assert!(!mode.listen(2, false, true));
+            assert!(!mode.listen(0, true, true));
+            assert!(!mode.listen(0, false, false));
+        }
+    }
+
+    #[test]
     fn cancelled_shutdown_does_not_quit() {
         assert!(!should_exit(WM_ENDSESSION, 0));
         assert!(should_exit(WM_ENDSESSION, 1));
@@ -919,7 +1021,11 @@ mod lifecycle_tests {
             status: "Paused".into(),
             ..Default::default()
         };
-        assert!(!state.reload_config(Err(anyhow::anyhow!("settings unavailable"))));
+        assert!(!state.reload_config(
+            Err(anyhow::anyhow!("settings unavailable")),
+            0,
+            Instant::now()
+        ));
         assert_eq!(state.config.selected, "a".repeat(64));
         assert_eq!(state.config.screen, "display");
         assert_eq!(state.config.trusted, vec!["a".repeat(64)]);
@@ -939,7 +1045,7 @@ mod lifecycle_tests {
             manual: true,
             ..Default::default()
         };
-        assert!(state.reload_config(Ok(Config::default())));
+        assert!(state.reload_config(Ok(Config::default()), 0, Instant::now()));
         assert!(state.config.selected.is_empty());
         assert!(!state.manual);
         assert_eq!(state.failures, 0);

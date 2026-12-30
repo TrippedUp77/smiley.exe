@@ -78,12 +78,15 @@ impl Release {
     }
 }
 fn select_release(bytes: &[u8], installed: &str) -> Result<Option<Release>> {
-    let current = version(installed).context("Unsupported installed version")?;
-    let accept_rc = installed.contains('-');
     let all: Vec<Value> =
         serde_json::from_slice(bytes).context("Invalid GitHub release response")?;
+    select_items(&all, installed)
+}
+fn select_items(all: &[Value], installed: &str) -> Result<Option<Release>> {
+    let current = version(installed).context("Unsupported installed version")?;
+    let accept_rc = installed.contains('-');
     let mut best = None;
-    for item in &all {
+    for item in all {
         if item["draft"].as_bool() != Some(false) {
             continue;
         }
@@ -162,6 +165,15 @@ fn ok(b: i32) -> Result<()> {
     }
 }
 fn get(hostname: &str, object: &str, limit: u64, mut output: impl Write) -> Result<u64> {
+    get_response(hostname, object, limit, &mut output, false)?.context("Missing GitHub response")
+}
+fn get_response(
+    hostname: &str,
+    object: &str,
+    limit: u64,
+    mut output: impl Write,
+    missing_is_empty: bool,
+) -> Result<Option<u64>> {
     unsafe {
         let session = Internet::new(WinHttpOpen(
             wide("Smiley-Updater/1.0").as_ptr(),
@@ -232,6 +244,9 @@ fn get(hostname: &str, object: &str, limit: u64, mut output: impl Write) -> Resu
             &mut len,
             null_mut(),
         ))?;
+        if status == 404 && missing_is_empty {
+            return Ok(None);
+        }
         ensure!(status == 200, "GitHub returned HTTP {status}");
         let mut buf = [0u8; 32768];
         let mut total = 0;
@@ -254,7 +269,7 @@ fn get(hostname: &str, object: &str, limit: u64, mut output: impl Write) -> Resu
             ensure!(total <= limit, "GitHub response exceeds size limit");
             output.write_all(&buf[..count as usize])?;
         }
-        Ok(total)
+        Ok(Some(total))
     }
 }
 const CACHE_FILE: &str = "update-check.json";
@@ -412,14 +427,46 @@ fn recheck_release(release: &Release) -> Result<()> {
 }
 
 fn check_version(installed: &str) -> Result<Option<Release>> {
-    let mut bytes = Vec::new();
-    get(
-        "api.github.com",
-        &format!("/repos/{OWNER}/{REPO}/releases?per_page=30"),
-        MAX_META,
-        &mut bytes,
-    )?;
-    select_release(&bytes, installed)
+    check_version_with(installed, |path, missing_is_empty| {
+        let mut bytes = Vec::new();
+        Ok(get_response(
+            "api.github.com",
+            path,
+            MAX_META,
+            &mut bytes,
+            missing_is_empty,
+        )?
+        .map(|_| bytes))
+    })
+}
+fn check_version_with(
+    installed: &str,
+    mut fetch: impl FnMut(&str, bool) -> Result<Option<Vec<u8>>>,
+) -> Result<Option<Release>> {
+    version(installed).context("Unsupported installed version")?;
+    let mut items: Vec<Value> = Vec::new();
+    if installed.contains('-') {
+        let path = format!("/repos/{OWNER}/{REPO}/releases?per_page=30");
+        items = serde_json::from_slice(&fetch(&path, false)?.context("Missing release list")?)
+            .context("Invalid GitHub release response")?;
+        if items.len() < 30 {
+            return select_items(&items, installed);
+        }
+        // A full first page can hide a newer stable behind 30 backport RCs.
+    }
+    // GitHub's latest stable endpoint is independent of the number of RCs.
+    // A repo with only prereleases legitimately returns 404; other HTTP or
+    // transport failures are errors, not evidence that we are up to date.
+    let path = format!("/repos/{OWNER}/{REPO}/releases/latest");
+    if let Some(bytes) = fetch(&path, true)? {
+        let item: Value =
+            serde_json::from_slice(&bytes).context("Invalid GitHub release response")?;
+        ensure!(item.is_object(), "Invalid latest stable release");
+        if item["prerelease"].as_bool() == Some(false) {
+            items.push(item);
+        }
+    }
+    select_items(&items, installed)
 }
 pub fn installed() -> bool {
     installed_role("Smiley.exe")
@@ -566,11 +613,11 @@ impl Pending {
             &self.stage.path,
             &self.stage.release,
             |folder| {
-                Command::new(folder.join("Smiley.exe")).spawn()?;
+                let mut roles = vec![startup::trial_role(folder, "Smiley.exe")?];
                 if self.host.is_some() {
-                    Command::new(folder.join("smiley-host.exe")).spawn()?;
+                    roles.push(startup::trial_role(folder, "smiley-host.exe")?);
                 }
-                Ok(())
+                Ok(roles)
             },
         )
     }
@@ -619,6 +666,58 @@ mod tests {
         );
         assert!(select(list.clone(), "0.4.1").unwrap().is_none());
         assert!(select(list, "0.4.1-rc.5").unwrap().is_none());
+    }
+    #[test]
+    fn stable_is_not_hidden_by_prerelease_history() {
+        let rc_page: Vec<_> = (1..=30)
+            .map(|i| item(&format!("v3.0.0-rc.{i}"), true, &good()))
+            .collect();
+        let stable = item("v2.1.0", false, &good());
+        let fetch = |path: &str, optional: bool| -> Result<Option<Vec<u8>>> {
+            let value = if path.ends_with("/latest") && optional {
+                stable.clone()
+            } else if path.ends_with("?per_page=30") && !optional {
+                Value::Array(rc_page.clone())
+            } else {
+                anyhow::bail!("unexpected API request: {path}")
+            };
+            Ok(Some(serde_json::to_vec(&value)?))
+        };
+        assert_eq!(
+            check_version_with("2.0.0", fetch).unwrap().unwrap().tag,
+            "v2.1.0"
+        );
+        assert_eq!(
+            check_version_with("2.0.0-rc.1", fetch)
+                .unwrap()
+                .unwrap()
+                .tag,
+            "v3.0.0-rc.30"
+        );
+        assert!(
+            check_version_with("2.0.0", |_, optional| {
+                assert!(optional);
+                Ok(None)
+            })
+            .unwrap()
+            .is_none()
+        );
+        let backports = check_version_with("2.0.0-rc.1", |path, optional| {
+            if path.ends_with("/latest") && optional {
+                Ok(Some(serde_json::to_vec(&item("v4.0.0", false, &good()))?))
+            } else {
+                fetch(path, optional)
+            }
+        })
+        .unwrap();
+        assert_eq!(backports.unwrap().tag, "v4.0.0");
+        assert!(check_version_with("2.0.0", |_, _| anyhow::bail!("HTTP 403")).is_err());
+        assert!(
+            check_version_with("2.0.0", |_, _| Ok(Some(serde_json::to_vec(&item(
+                "v2.1.0", false, "bad"
+            ))?)))
+            .is_err()
+        );
     }
     #[test]
     fn bad_metadata_rejected() {
