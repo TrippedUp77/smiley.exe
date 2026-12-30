@@ -10,7 +10,7 @@ pub struct Effects {
     pub request: isize,
 }
 impl Effects {
-    pub fn init(&mut self) {
+    pub fn motion_preference(&mut self) {
         unsafe {
             let mut enabled = 0i32;
             SystemParametersInfoW(
@@ -20,6 +20,11 @@ impl Effects {
                 0,
             );
             self.reduced = enabled == 0;
+        }
+    }
+    pub fn init(&mut self) {
+        self.motion_preference();
+        unsafe {
             for (i, bytes) in [
                 include_bytes!("../../assets/face1.dib"),
                 include_bytes!("../../assets/face2.dib"),
@@ -44,39 +49,6 @@ impl Effects {
         for icon in self.icons {
             unsafe {
                 DestroyIcon(icon);
-            }
-        }
-    }
-}
-fn logo(dc: HDC, x: i32, y: i32, d: i32) {
-    let s = |a| scale(a, d);
-    let letters = [
-        [0, 0, 15, 16, 14, 1, 30],
-        [0, 0, 26, 21, 21, 21, 21],
-        [4, 0, 12, 4, 4, 4, 14],
-        [12, 4, 4, 4, 4, 4, 14],
-        [0, 0, 14, 17, 31, 16, 15],
-        [0, 0, 17, 17, 15, 1, 14],
-        [0, 0, 0, 0, 0, 0, 4],
-        [0, 0, 14, 17, 31, 16, 15],
-        [0, 0, 17, 10, 4, 10, 17],
-        [0, 0, 14, 17, 31, 16, 15],
-    ];
-    for (k, bits) in letters.iter().enumerate() {
-        for (row, b) in bits.iter().enumerate() {
-            for col in 0..5 {
-                if b & (16 >> col) != 0 {
-                    fill(
-                        dc,
-                        rect_xy(
-                            x + s(k as i32 * 18 + col * 3),
-                            y + s(row as i32 * 3),
-                            s(3),
-                            s(3),
-                        ),
-                        if k < 6 { LAVENDER } else { WHITE },
-                    );
-                }
             }
         }
     }
@@ -111,6 +83,7 @@ impl Library {
     pub fn read_status(&mut self, h: HWND) {
         self.grid.rows = None;
         if let Ok(c) = Config::load() {
+            self.view.trusted = c.trusted;
             self.grid.active = c.selected;
         }
         self.grid.status = if host().is_null() {
@@ -263,6 +236,32 @@ impl Library {
             let f = self.fonts;
             if let Some(panel) = &self.panel {
                 panel.paint(dc, r, d, f);
+                if panel.appearance() {
+                    let y = s(121) + 2 * ((r.bottom - s(198)) / 7);
+                    let area = rect_xy(s(28), y + s(30), r.right - s(56), r.bottom - y - s(108));
+                    text(
+                        dc,
+                        f[3],
+                        rect_xy(s(28), y, r.right - s(56), s(22)),
+                        &format!(
+                            "LIBRARY PREVIEW   /   {}",
+                            BACKGROUNDS[self.view.mode].to_uppercase()
+                        ),
+                        DIM,
+                        false,
+                    );
+                    let saved = SaveDC(dc);
+                    if saved != 0 {
+                        IntersectClipRect(dc, area.left, area.top, area.right, area.bottom);
+                        SetViewportOrgEx(dc, area.left, area.top, null_mut());
+                        self.backdrop(
+                            dc,
+                            rect_xy(0, 0, area.right - area.left, area.bottom - area.top),
+                        );
+                        RestoreDC(dc, saved);
+                    }
+                    frame(dc, area, LINE, s(1));
+                }
             } else if self.dialog != 0 {
                 sky(dc, r, d);
                 let x = r.right / 2;
@@ -351,12 +350,8 @@ impl Library {
                     );
                 }
             } else {
-                let w = r.right;
-                let bottom = r.bottom;
-                let x = w - s(287);
-                let dy = sidebar_offset(bottom * 96 / d);
-                if ps.rcPaint.top < s(80) {
-                    sky(dc, r, d);
+                self.backdrop(dc, r);
+                if ps.rcPaint.top < s(83) {
                     let hop = if self.fx.kind == 2 && !self.fx.reduced {
                         [0, -4, -7, -6, -3, 2, 0, 0][self.fx.step]
                     } else {
@@ -364,8 +359,8 @@ impl Library {
                     };
                     DrawIconEx(
                         dc,
-                        s(16),
-                        s(11 + hop),
+                        s(18),
+                        s(14 + hop),
                         if self.fx.kind == 2 {
                             self.fx.icons[0]
                         } else {
@@ -377,160 +372,33 @@ impl Library {
                         null_mut(),
                         DI_NORMAL,
                     );
-                    logo(dc, s(82), s(13), d);
+                    text(
+                        dc,
+                        f[2],
+                        rect_xy(s(86), s(11), s(110), s(38)),
+                        "Smiley",
+                        LAVENDER,
+                        false,
+                    );
+                    text(
+                        dc,
+                        f[2],
+                        rect_xy(s(178), s(11), s(96), s(38)),
+                        ".EXE",
+                        WHITE,
+                        false,
+                    );
                     text(
                         dc,
                         f[0],
-                        rect_xy(s(82), s(40), s(222), s(22)),
+                        rect_xy(s(87), s(49), s(202), s(23)),
                         "Because it makes you smile.",
                         WHITE,
                         false,
                     );
-                    if self.fx.kind == 1 {
-                        let boot = [
-                            "C:> _",
-                            "C:> smi_",
-                            "C:> smiley_",
-                            "C:> smiley.exe",
-                            "C:> smiley.exe",
-                            "[ READY ]",
-                            "[ READY ]",
-                            "[ READY ]",
-                        ];
-                        text(
-                            dc,
-                            f[3],
-                            rect_xy(s(301), s(23), s(125), s(32)),
-                            boot[self.fx.step],
-                            LAVENDER,
-                            false,
-                        );
-                        for k in 0..=self.fx.step as i32 {
-                            fill(dc, rect_xy(s(82 + k * 21), s(65), s(18), s(3)), LAVENDER)
-                        }
-                    }
-                    fill(dc, rect_xy(0, s(76), w, s(1)), LINE);
-                    fill(dc, rect_xy(s(18), s(76), s(68), s(1)), LAVENDER);
                 }
-                if ps.rcPaint.bottom > s(78) {
-                    let i = self.selected;
-                    let pick = i < self.entries.len();
-                    text(
-                        dc,
-                        f[3],
-                        rect_xy(s(205), s(93), s(110), s(32)),
-                        "SEARCH  Ctrl+F",
-                        DIM,
-                        false,
-                    );
-                    let cap = if self.grid.only {
-                        "FAVORITES"
-                    } else {
-                        "LIBRARY"
-                    };
-                    text(
-                        dc,
-                        f[3],
-                        rect_xy(x, s(91), s(269), s(32)),
-                        &format!(
-                            "{cap}  /  {:02} OF {:02}",
-                            self.grid.shown.len(),
-                            self.entries.len()
-                        ),
-                        LAVENDER,
-                        false,
-                    );
-                    let area = rect_xy(x, s(138), s(269), s(127 - dy));
-                    fill(dc, area, TILE);
-                    if let Some(pic) = self.picture(i) {
-                        pic.draw(dc, x, s(138), s(269), s(127 - dy));
-                    } else {
-                        DrawIconEx(
-                            dc,
-                            x + s(108),
-                            s(176 - dy / 2),
-                            self.logo,
-                            s(52),
-                            s(52),
-                            0,
-                            null_mut(),
-                            DI_NORMAL,
-                        );
-                    }
-                    frame(dc, area, LINE, s(1));
-                    if pick {
-                        let mut bounds = rect_xy(x, s(272 - dy), s(269), s(41));
-                        let old = SelectObject(dc, f[1]);
-                        SetBkMode(dc, TRANSPARENT as _);
-                        SetTextColor(dc, WHITE);
-                        DrawTextW(
-                            dc,
-                            wide(self.name(i)).as_ptr().cast_mut(),
-                            -1,
-                            &mut bounds,
-                            DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX | DT_EDITCONTROL,
-                        );
-                        SelectObject(dc, old);
-                    } else {
-                        let a = w - s(330);
-                        frame(dc, rect_xy(s(18), s(138), a, bottom - s(206)), LINE, s(1));
-                        let (msg, sub) = if self.entries.is_empty() {
-                            (
-                                "Library empty",
-                                "Add a file, drop a ZIP or import from Lively.",
-                            )
-                        } else if self.grid.query.is_empty() {
-                            (
-                                "No favorites yet",
-                                "Select All and click a star to add a favorite.",
-                            )
-                        } else {
-                            ("No matches", "Clear search or try a different name.")
-                        };
-                        text(
-                            dc,
-                            f[2],
-                            rect_xy(s(18), bottom / 2 - s(18), a, s(40)),
-                            msg,
-                            LAVENDER,
-                            true,
-                        );
-                        text(
-                            dc,
-                            f[0],
-                            rect_xy(s(18), bottom / 2 + s(26), a, s(32)),
-                            sub,
-                            DIM,
-                            true,
-                        );
-                    }
-                    for (label, y) in [("DISPLAY", 319), ("PLAYBACK POLICY", 378)] {
-                        text(
-                            dc,
-                            f[3],
-                            rect_xy(x, s(y - dy), s(267), s(20)),
-                            label,
-                            DIM,
-                            false,
-                        );
-                    }
-                    fill(dc, rect_xy(x, s(571 - dy), s(269), s(1)), LINE);
-                    fill(dc, rect_xy(s(18), bottom - s(59), w - s(36), s(1)), LINE);
-                    let status = self.grid.status.split(" • ").next().unwrap_or_default();
-                    let label = self
-                        .entries
-                        .iter()
-                        .position(|v| v.id == self.grid.active)
-                        .map(|k| format!("{}  /  {}", status, self.name(k)))
-                        .unwrap_or_else(|| status.into());
-                    text(
-                        dc,
-                        f[0],
-                        rect_xy(s(344), bottom - s(48), w - s(616), s(32)),
-                        &label,
-                        LAVENDER,
-                        false,
-                    );
+                if ps.rcPaint.bottom > s(81) {
+                    self.dashboard(dc, r);
                 }
             }
             EndPaint(h, &ps);

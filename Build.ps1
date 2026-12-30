@@ -35,7 +35,7 @@ $loader=Join-Path (Split-Path $sys.manifest_path) 'x64\WebView2Loader.dll'
 Copy-Item -LiteralPath $loader -Destination $dir
 Copy-Item -LiteralPath $loader -Destination (Join-Path $target 'release')
 Copy-Item -LiteralPath 'assets\Smiley.ico' -Destination $dir
-foreach($zip in 'DinoEye-Amber-DX12-InputFix.zip','Red-Iris-Raptor-DX12-InputFix.zip'){
+foreach($zip in 'DinoEye-Amber-DX12-InputFix.zip','Red-Iris-Raptor-DX12-InputFix.zip','EventHorizon-Native-DX12-Lively.zip','EventHorizon-Third-Party-Notices.zip'){
  Copy-Item "assets\raptors\$zip" -Destination $dir
  Copy-Item "assets\raptors\$zip" -Destination (Join-Path $target 'release')
 }
@@ -46,13 +46,14 @@ $notices=foreach($pkg in $meta.packages | Sort-Object name,version){
  $licenses=Get-ChildItem -LiteralPath (Split-Path $pkg.manifest_path) -File | Where-Object Name -Match '^(licen[cs]e|copying|notice)([-._]|$)'
  foreach($license in $licenses){Get-Content -LiteralPath $license.FullName -Raw}
 }
+$notices += @('## Bundled BlackHole Spectacle / Event Horizon v1.0.0','MIT license in EventHorizon-Native-DX12-Lively.zip; original dependency licenses in EventHorizon-Third-Party-Notices.zip.','https://github.com/TrippedUp77/BlackHole_Spectacle/releases/tag/v1.0.0')
 $notices | Set-Content "$dir\THIRD-PARTY.txt" -Encoding utf8
 foreach($file in 'README.md','COMPATIBILITY.md','AFTER-ACTION.md','CHANGELOG.md','BENCHMARK.md','UI-ROADMAP.md','PRIVACY.md','SECURITY.md'){
  if(Test-Path $file){Copy-Item -LiteralPath $file -Destination $dir}
 }
 Get-ChildItem -LiteralPath $dir -File | Where-Object Extension -In '.dll','.exe','.zip' | Get-FileHash | ForEach-Object {"$($_.Hash)  $(Split-Path $_.Path -Leaf)"} | Set-Content "$dir\SHA256SUMS.txt"
 & "$PSScriptRoot\Test-Release.ps1" -Bin $dir.FullName -Version $version
-$allowed=@('DinoEye-Amber-DX12-InputFix.zip','Red-Iris-Raptor-DX12-InputFix.zip','Smiley.exe','SmileySetup.exe','smiley-host.exe','smileyctl.exe','smiley-launcher.exe','smiley-image.exe','smiley-video.exe','smiley-web.exe','WebView2Loader.dll','Smiley.ico','THIRD-PARTY.txt','SHA256SUMS.txt','README.md','COMPATIBILITY.md','AFTER-ACTION.md','CHANGELOG.md','BENCHMARK.md','UI-ROADMAP.md','PRIVACY.md','SECURITY.md')
+$allowed=@('DinoEye-Amber-DX12-InputFix.zip','Red-Iris-Raptor-DX12-InputFix.zip','EventHorizon-Native-DX12-Lively.zip','EventHorizon-Third-Party-Notices.zip','Smiley.exe','SmileySetup.exe','smiley-host.exe','smileyctl.exe','smiley-launcher.exe','smiley-image.exe','smiley-video.exe','smiley-web.exe','WebView2Loader.dll','Smiley.ico','THIRD-PARTY.txt','SHA256SUMS.txt','README.md','COMPATIBILITY.md','AFTER-ACTION.md','CHANGELOG.md','BENCHMARK.md','UI-ROADMAP.md','PRIVACY.md','SECURITY.md')
 if(Get-ChildItem $dir -Force|Where-Object Name -notin $allowed){throw "Unexpected portable package contents"}
 $env:SMILEY_BUNDLE_DIR=$dir.FullName
 try {

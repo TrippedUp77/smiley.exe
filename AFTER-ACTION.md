@@ -1,5 +1,16 @@
 # Validation history
 
+## 0.4.3 stable release scope
+
+This release promotes the integrated 0.4.3-rc.2 implementation without functional changes. The stable version, release notes, documentation and version-specific test fixtures are updated. The report-layout harness now models the per-starter receipts so that it tests modal visibility independently of starter registration. No new hardware support, performance claim or physical desktop acceptance is implied.
+
+The exact 0.4.3-rc.1 startup function was tested in a separate temporary data profile containing the legacy aggregate flag with no library or individual receipts. It returned success and imported nothing (1 isolated baseline test passed). This confirms a missing-Favorites mechanism; the reported second device's data was not inspected, so its precise cause is not asserted.
+
+The verified original Event Horizon native archive SHA-256 is 85c1c82accfcd6fdefcf4d0e6c2e2100019d63e54b8da1556bb5bf5736d65c8c. Its executable SHA-256 is 4691a7445c9b5d7f8572b855ab8f2788fb076148d01d7cefa0177481650f8494, canonical import ID bc06be80b08b1710498b7e3603bd323abb0165c1520a5b594e3fb04bc128eb02. The companion original dependency notices SHA-256 is 0944937db9056af4cc37e9d0834bf46416351478b4ca79b9580e9cf420c93415. The package contains its original MIT license and procedural renderer, not an audio or video recording.
+
+Isolated starter regressions cover clean and stale-marker-only profiles, existing two-item receipts across an upgrade, missing archive failure and retry, confirmed prior removal/unstar choices, metadata preservation and exact verified import reuse. Portable and installer build manifests include both new release archives with checksum verification. No new live renderer benchmark or second-device test is implied by these checks.
+
+
 ## 0.4.2 reliability scope
 
 Isolated reproductions against the released 0.4.1 baseline identified loss of favorite/name metadata, stale or unreadable wallpaper preferences being overwritten, malformed optional Web controls stopping playback, a missing manifest field making an import inaccessible, a package stranded in an interrupted removal folder, and critical notifications being lost during a native modal dialog. The 0.4.2 changes target those failure paths.

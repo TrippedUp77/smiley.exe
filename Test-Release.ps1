@@ -15,6 +15,16 @@ public static class SmileyResource {
 }
 '@
 $sums=Get-Content "$Bin\SHA256SUMS.txt"
+$starterHashes=@{
+ 'DinoEye-Amber-DX12-InputFix.zip'='CCB3DEAAE3B21110F2030B866646929CA148BD5448271CDF1AC8CFDBEA75A8F4'
+ 'Red-Iris-Raptor-DX12-InputFix.zip'='3B78651BF1DABE28555CB21DC2C63C6A47981FB2D73C51095A50B374C28FFEA0'
+ 'EventHorizon-Native-DX12-Lively.zip'='85C1C82ACCFCD6FDEFCF4D0E6C2E2100019D63E54B8DA1556BB5BF5736D65C8C'
+ 'EventHorizon-Third-Party-Notices.zip'='0944937DB9056AF4CC37E9D0834BF46416351478B4CA79B9580E9CF420C93415'
+}
+foreach($name in $starterHashes.Keys){
+ $hash=(Get-FileHash -LiteralPath (Join-Path $Bin $name)).Hash
+ if($hash -cne $starterHashes[$name] -or "$hash  $name" -notin $sums){throw "Bundled archive mismatch $name"}
+}
 foreach($file in Get-ChildItem "$Bin\*.exe","$Bin\*.dll"){
  $hash=(Get-FileHash -LiteralPath $file.FullName).Hash
  if ("$hash  $($file.Name)" -notin $sums){throw "Checksum mismatch $file"}

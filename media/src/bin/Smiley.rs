@@ -24,8 +24,11 @@ use windows_sys::{
     },
     core::w,
 };
+#[path = "../explorer.rs"]
+mod explorer;
 #[path = "../grid.rs"]
 mod grid;
+use explorer::*;
 #[path = "../panel.rs"]
 mod panel;
 use grid::*;
@@ -137,22 +140,20 @@ fn consume_applied(pending: &mut isize, token: isize, outcome: usize) -> bool {
     }
 }
 const MAGENTA: u32 = 0xadffac;
-const SELECTED: u32 = 0x153d19;
+const SELECTED: u32 = 0x102711;
 const LIST: usize = 10;
 const DISPLAY: usize = 11;
 const POLICY: usize = 12;
 const REPORT: usize = 13;
 const REMOVE: usize = 32;
-fn sidebar_offset(height: i32) -> i32 {
-    (696 - height).clamp(0, 48)
-}
+
 const DONE: u32 = WM_APP + 20;
-const LINE: u32 = 0x394e37;
+const LINE: u32 = 0x2f4932;
 const BG: u32 = 0x000000;
-const TILE: u32 = 0x0e170f;
-const LAVENDER: u32 = 0x72ff50;
+const TILE: u32 = 0x090e0a;
+const LAVENDER: u32 = 0x41ff00;
 const WHITE: u32 = 0xe5f8e8;
-const DIM: u32 = 0x9cbba2;
+const DIM: u32 = 0xb0c0af;
 type Job = Receiver<Result<String>>;
 type SelectionJob = Receiver<Result<(Config, Config)>>;
 #[derive(Default)]
@@ -166,6 +167,7 @@ struct Library {
     shown_display: usize,
     shown_policy: isize,
     grid: Grid,
+    view: View,
     fx: Effects,
     dialog: u8,
     selected: usize,
@@ -203,6 +205,7 @@ fn retained_message(message: u32) -> bool {
         APPLY_DONE
             | CONFIRM_EXIT
             | REFRESH_STATUS
+            | PLAY_CONFIRMED
             | APPLIED
             | updates::CACHE_CHANGED
             | UPDATE_DONE
@@ -337,6 +340,7 @@ fn dispatch_ui_event(u: &mut Library, event: UiEvent) -> bool {
                     u.displays(h);
                     u.display_policy(h);
                     u.fx.request = token;
+                    u.view.arm(&previous.selected, &c.selected, token);
                     u.grid.active = c.selected;
                     u.grid.status = "Starting.".into();
                     Ok(())
@@ -376,6 +380,7 @@ fn dispatch_ui_event(u: &mut Library, event: UiEvent) -> bool {
                 u.read_status(h);
                 u.available(h);
             }
+            PLAY_CONFIRMED => u.confirm_play(h, b),
             APPLIED => {
                 if consume_applied(&mut u.fx.request, b, a) {
                     u.read_status(h);
@@ -625,7 +630,7 @@ impl Library {
     fn fonts(&mut self, h: HWND) {
         unsafe {
             self.dpi = GetDpiForWindow(h) as i32;
-            for (i, (size, weight)) in [(14, 400), (15, 600), (28, 600), (12, 600)]
+            for (i, (size, weight)) in [(13, 400), (14, 600), (28, 700), (12, 500)]
                 .iter()
                 .enumerate()
             {
@@ -646,7 +651,7 @@ impl Library {
                     if i == 3 || i == 2 {
                         w!("Consolas")
                     } else {
-                        w!("Tahoma")
+                        w!("Segoe UI")
                     },
                 );
                 let old = std::mem::replace(&mut self.fonts[i], f);
@@ -698,8 +703,21 @@ impl Library {
                 (REMOVE, "Delete…"),
                 (SEARCH, ""),
                 (CLEAR, "Clear"),
-                (ALL, "All"),
-                (STARS, "★ Favorites"),
+                (ALL, "All wallpapers"),
+                (FOLD, "Collapse Explorer"),
+                (RECENT, "Recently used"),
+                (NATIVE, "Native"),
+                (VIDEO, "Video"),
+                (WEB, "Web"),
+                (IMAGE, "Image"),
+                (GRID, "Grid"),
+                (COMPACT, "Compact"),
+                (SORT_NAME, "Name"),
+                (SORT_TIME, "Recently used"),
+                (SORT_TYPE, "Type"),
+                (SOUND, "Sound FX"),
+                (DETAIL, "Collapse inspector"),
+                (STARS, "Favorites"),
                 (STAR, "☆ Favorite"),
                 (RENAME, "Rename…"),
                 (FIELD, ""),
@@ -746,12 +764,13 @@ impl Library {
                     null(),
                 );
             }
-            for id in 10..=48 {
+            for id in 10..=DETAIL {
                 let ctl = child(h, id);
                 if !ctl.is_null() {
                     skin(ctl);
                 }
             }
+            install_tips(h);
             let ch = scale(26, GetDpiForWindow(h) as i32);
             for id in [DISPLAY, POLICY] {
                 sendto(h, id, CB_SETITEMHEIGHT, usize::MAX, ch as _);
@@ -827,11 +846,18 @@ impl Library {
     fn mode(&mut self, h: HWND, report: bool) {
         self.stop_scroll(h);
         self.report = report;
+        for id in FOLD..=DETAIL {
+            show(h, id, !report);
+        }
+        self.animation(h);
         for id in [
             LIST, DISPLAY, POLICY, 20, 21, 22, 23, 24, 25, 26, 27, 28, 31, REMOVE, SEARCH, CLEAR,
             ALL, STARS, STAR, RENAME, UPDATE,
         ] {
             show(h, id, !report);
+        }
+        if !report {
+            self.visibility(h);
         }
         show(h, LIST, !report && !self.grid.shown.is_empty());
         show(h, 45, !report && !self.grid.shown.is_empty());
@@ -920,8 +946,14 @@ impl Library {
             );
             EnableWindow(child(h, CLEAR), (!self.grid.query.is_empty()) as _);
             let applied = !self.grid.active.is_empty();
-            EnableWindow(child(h, 24), (applied && !host().is_null()) as _);
-            EnableWindow(child(h, 25), applied as _);
+            EnableWindow(
+                child(h, 24),
+                (applied && !host().is_null() && !self.grid.status.starts_with("Paused")) as _,
+            );
+            EnableWindow(
+                child(h, 25),
+                (applied && !self.grid.status.starts_with("Playing")) as _,
+            );
         }
     }
     fn layout(&mut self, h: HWND) {
@@ -937,33 +969,10 @@ impl Library {
             let s = |v| scale(v, self.dpi.max(96));
             let w = r.right * 96 / self.dpi.max(96);
             let height = r.bottom * 96 / self.dpi.max(96);
-            let x = w - 287;
-            let dy = sidebar_offset(height);
+            self.place(h, w, height);
             let mid = w / 2;
             let cy = height / 2;
             for (id, l, t, a, b) in [
-                (20, w - 419, 23, 100, 32),
-                (21, w - 311, 23, 173, 32),
-                (22, w - 130, 23, 112, 32),
-                (ALL, 18, 93, 58, 32),
-                (STARS, 82, 93, 110, 32),
-                (SEARCH, 312, 96, x - 406, 27),
-                (CLEAR, x - 88, 93, 68, 32),
-                (LIST, 18, 138, x - 54, height - 206),
-                (45, x - 32, 138, 10, height - 206),
-                (DISPLAY, x, 343 - dy, 269, 188),
-                (POLICY, x, 401 - dy, 269, 200),
-                (23, x, 444 - dy, 269, 38),
-                (31, x, 490 - dy, 131, 33),
-                (STAR, x + 138, 490 - dy, 131, 33),
-                (RENAME, x, 530 - dy, 131, 33),
-                (REMOVE, x + 138, 530 - dy, 131, 33),
-                (24, x, 579 - dy, 131, 30),
-                (25, x + 138, 579 - dy, 131, 30),
-                (26, 18, height - 48, 110, 32),
-                (UPDATE, 136, height - 48, 196, 32),
-                (27, w - 147, height - 48, 129, 32),
-                (28, w - 259, height - 48, 104, 32),
                 (REPORT, 20, 90, w - 40, height - 165),
                 (29, w - 202, height - 53, 180, 34),
                 (30, 20, height - 53, 152, 34),
@@ -981,8 +990,8 @@ impl Library {
     fn draw(&mut self, d: &DRAWITEMSTRUCT) {
         if d.CtlID == 45 {
             self.grid.bar(d)
-        } else if d.CtlID != LIST as u32 {
-            button(d, self.fonts[1], self.dpi)
+        } else if d.CtlID != LIST as u32 && !self.explorer_button(d) {
+            button(d, self.fonts[0], self.dpi)
         }
     }
     fn start(&mut self, h: HWND, paths: Vec<PathBuf>, commit: bool) {
@@ -1324,6 +1333,10 @@ Your current installation has not changed."
             return Ok(());
         }
         match id {
+            FOLD..=DETAIL if !self.report => {
+                self.view_command(h, id)?;
+                return Ok(());
+            }
             LIST => self.pick(h, sendto(h, LIST, LB_GETCURSEL, 0, 0) as usize),
             SEARCH | CLEAR | ALL | STARS => {
                 if id == CLEAR {
@@ -1334,6 +1347,10 @@ Your current installation has not changed."
                 }
                 if id == ALL || id == STARS {
                     self.grid.only = id == STARS;
+                    self.view.recent = false;
+                    if id == ALL {
+                        self.view.kind = 0;
+                    }
                 }
                 self.grid.query = value(h, SEARCH);
                 self.filter(h);
@@ -1430,6 +1447,9 @@ Your current installation has not changed."
                 self.display_policy(h);
                 self.mode(h, false);
                 self.layout(h);
+                if self.view.recent || self.view.sort == SORT_TIME {
+                    self.filter(h);
+                }
             }
             RESET | PREV | NEXT => {
                 if let Some(editor) = &mut self.panel {
@@ -1440,6 +1460,10 @@ Your current installation has not changed."
             200..=206 => {
                 if let Some(editor) = &mut self.panel {
                     editor.change(h, id, &self.screens)?;
+                    if editor.general {
+                        self.view.read_preferences();
+                        self.animation(h);
+                    }
                 }
             }
             29 => self.start(h, self.preview.clone(), true),
@@ -1485,6 +1509,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
             WM_SHOWWINDOW if a == 0 => {
                 ui(|u| {
                     u.stop_scroll(h);
+                    KillTimer(h, CODE_TIMER);
                     u.stop_fx(h);
                     if u.dialog == 3 {
                         u.exit(h)
@@ -1495,6 +1520,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
             WM_SIZE if a == SIZE_MINIMIZED as usize => {
                 ui(|u| {
                     u.stop_scroll(h);
+                    KillTimer(h, CODE_TIMER);
                     u.stop_fx(h);
                     if u.dialog == 3 {
                         u.exit(h)
@@ -1509,8 +1535,22 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
                 0
             }
             WM_SIZE => {
-                ui(|u| u.layout(h));
+                ui(|u| {
+                    u.layout(h);
+                    u.animation(h);
+                });
                 0
+            }
+            WM_SETTINGCHANGE => {
+                ui(|u| {
+                    u.fx.motion_preference();
+                    if u.fx.reduced {
+                        u.stop_scroll(h);
+                    }
+                    u.animation(h);
+                    refresh(h);
+                });
+                DefWindowProcW(h, m, a, b)
             }
             WM_DISPLAYCHANGE => {
                 ui(|u| {
@@ -1560,6 +1600,14 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
                     ui(|u| u.paint(h));
                 }
                 0
+            }
+            WM_TIMER if a == CODE_TIMER => {
+                ui(|u| u.type_tick(h));
+                0
+            }
+            WM_SHOWWINDOW if a != 0 => {
+                ui(|u| u.animation(h));
+                DefWindowProcW(h, m, a, b)
             }
             WM_TIMER if a == UPDATE_TIMER => {
                 ui(|u| {
@@ -1715,12 +1763,16 @@ fn main() -> Result<()> {
         };
         RegisterClassW(&wc);
         let d = GetDpiForSystem() as i32;
-        let width = scale(1140, d);
-        let height = scale(744, d);
+        let width = scale(1440, d)
+            .min(GetSystemMetrics(SM_CXSCREEN) - scale(26, d))
+            .max(scale(870, d));
+        let height = scale(900, d)
+            .min(GetSystemMetrics(SM_CYSCREEN) - scale(72, d))
+            .max(scale(704, d));
         let h = CreateWindowExW(
             0,
             name,
-            w!("smiley.exe  /  Wallpaper library"),
+            w!("Smiley.EXE  /  Wallpaper library"),
             WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN,
             (GetSystemMetrics(SM_CXSCREEN) - width).max(0) / 2,
             (GetSystemMetrics(SM_CYSCREEN) - height).max(0) / 2,
@@ -1743,7 +1795,13 @@ fn main() -> Result<()> {
             recover_interrupted_removals()
                 .unwrap_or_else(|e| format!("Interrupted removal recovery deferred: {e:#}"))
         };
-        let seed_error = if confirm { None } else { seed_raptors().err() };
+        let fresh_library =
+            !home().join("settings.json").exists() && !home().join("library").exists() && !confirm;
+        let seed_error = if confirm {
+            None
+        } else {
+            seed_favorites().err()
+        };
         SendMessageW(
             h,
             WM_SETICON,
@@ -1765,6 +1823,7 @@ fn main() -> Result<()> {
             4,
         );
         ui(|u| {
+            u.view = View::load(fresh_library);
             u.setup(h);
             u.layout(h);
             u.read_status(h);
@@ -1911,12 +1970,12 @@ mod release_note_tests {
         let notes = release_notes(CHANGELOG, VERSION).expect("Missing current release notes");
         assert!(notes.contains("Favorites"));
         assert!(notes.contains("preferences"));
-        assert!(notes.contains("optional Web controls"));
-        assert!(notes.contains("Damaged imports"));
-        assert!(notes.contains("Interrupted removals"));
-        assert!(notes.contains("modal"));
-        assert!(notes.contains("readiness"));
-        assert_eq!(VERSION, "0.4.2");
+        assert!(notes.contains("Sound FX"));
+        assert!(notes.contains("Plain OLED"));
+        assert!(notes.contains("BlackHole Spectacle"));
+        assert!(notes.contains("individual completion receipts"));
+        assert!(notes.contains("third-party notices"));
+        assert_eq!(VERSION, "0.4.3");
         assert!(!notes.contains("Amber Raptor (DinoEye Amber)"));
         assert!(!notes.contains("silently download eligible releases"));
     }
@@ -2009,6 +2068,39 @@ mod apply_animation_tests {
         assert!(current.slow_input && current.stop && !current.always);
         assert_eq!((current.pointer, current.fullscreen), (2, 2));
         assert_eq!(current.extra["future"]["keep"], 1);
+
+        // Reuse this isolated imported fixture. Duplicate titles must not
+        // identify a package, and broken entries always retain their own label.
+        let mut web = Item::load(&current.selected)?;
+        web.id = "b".repeat(64);
+        let mut image = web.clone();
+        image.id = "a".repeat(64);
+        image.info.kind = 12;
+        image.entry = PathBuf::from("tile.jpg");
+        let broken = "c".repeat(64);
+        fs::create_dir(home().join("library").join(&broken))?;
+        let damaged = catalog_items()
+            .into_iter()
+            .find(|i| i.id == broken)
+            .unwrap();
+        assert!(damaged.damage().is_some());
+        let rows = vec![web.clone(), image, web, damaged];
+        let mut tags = vec![smiley::catalog::Tag::default(); 4];
+        tags[0].favorite = true;
+        tags[3].name = "Hidden alias".into();
+        let mut v = View::default();
+        assert_eq!(v.rows(&rows, &tags, "local", false), [1, 0]);
+        assert_eq!(v.rows(&rows, &tags, "damaged", false), [3]);
+        v.sort = SORT_TYPE;
+        assert_eq!(v.rows(&rows, &tags, "", false), [3, 1, 0]);
+        v.sort = SORT_TIME;
+        v.rank.insert(rows[0].id.clone(), 0);
+        assert_eq!(v.rows(&rows, &tags, "local", false), [0, 1]);
+        v.recent = true;
+        v.kind = WEB;
+        assert_eq!(v.rows(&rows, &tags, "local", true), [0]);
+        v.kind = IMAGE;
+        assert!(v.rows(&rows, &tags, "local", true).is_empty());
         Ok(())
     }
 

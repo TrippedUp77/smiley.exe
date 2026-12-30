@@ -42,7 +42,7 @@ pub struct Panel {
     pub heading: String,
     keys: Vec<String>,
     page: usize,
-    general: bool,
+    pub general: bool,
     audio: bool,
 }
 fn caption(p: &Value, k: &str) -> String {
@@ -86,12 +86,22 @@ fn general(screens: &[String]) -> Result<Sheet> {
     fields["pointer"] = choices(
         "Desktop mouse",
         json!(["Movement and supported clicks", "Movement only", "Disabled"]),
-        "Clicks are limited to HTML and the two capture-safe DinoEye builds.",
+        "Clicks are limited to HTML and capture-safe bundled native builds.",
     );
     fields["slow"] = json!({"type":"checkbox","text":"Limit pointer updates","help":"Forward movement at most every 33 ms instead of 8 ms."});
     fields["startup"] = json!({"type":"checkbox","text":"Launch at login","help":"Start the background host using your Startup folder."});
     fields["shortcut"] = json!({"type":"checkbox","text":"Desktop shortcut","help":"Open the library from a shortcut on your desktop."});
     let values = json!({"screen":screens.iter().position(|s|s==&c.screen).unwrap_or_default(),"policy":if c.always{1}else if c.stop{2}else{0},"fullscreen":c.fullscreen,"pointer":c.pointer,"slow":c.slow_input,"startup":shortcut_path(true).exists(),"shortcut":shortcut_path(false).exists()});
+    let prefs = preferences();
+    let mut values = values;
+    fields["background"] = choices(
+        "Library background",
+        json!(BACKGROUNDS),
+        "Applies to the manager only. Plain OLED disables decoration.",
+    );
+    values["background"] = json!(background(&prefs));
+    fields["sound"] = json!({"type":"checkbox","text":"Sound FX","help":"Play Terminal Confirm after a new wallpaper starts."});
+    values["sound"] = json!(prefs["sound"].as_bool().unwrap_or(false));
     Ok(Sheet {
         id: String::new(),
         fields,
@@ -124,6 +134,9 @@ impl Panel {
                 .and_then(|i| i.info.arguments.as_deref())
                 .is_some_and(|a| a.split_whitespace().any(|s| s == "--audio")),
         })
+    }
+    pub fn appearance(&self) -> bool {
+        self.general && self.page == 1
     }
     fn pages(&self) -> usize {
         self.keys.len().div_ceil(ROWS)
@@ -298,7 +311,9 @@ impl Panel {
         let w = r.right * 96 / dpi;
         let height = r.bottom * 96 / dpi;
         let row = (height - 198) / ROWS as i32;
-        let eyebrow = if self.general {
+        let eyebrow = if self.appearance() {
+            "SETTINGS   /   LIBRARY & SOUND"
+        } else if self.general {
             "SYSTEM   /   PLAYBACK & INPUT"
         } else if self.sheet.live() {
             "CUSTOMIZE   /   LIVE CHANGES"
@@ -505,6 +520,16 @@ impl Panel {
                 return Ok(());
             }
             if self.general {
+                if matches!(k, "sound" | "background") {
+                    set_preference(k, value.clone())?;
+                    self.sheet.values[k] = value;
+                    if k == "sound" {
+                        title(h, id, &self.caption_for(k));
+                        refresh(child(h, id));
+                    }
+                    refresh(h);
+                    return Ok(());
+                }
                 if matches!(k, "startup" | "shortcut") {
                     if toggle_shortcut(h, k == "startup")? {
                         self.sheet.values[k] = value;

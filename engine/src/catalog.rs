@@ -134,6 +134,44 @@ impl Tag {
         save(&filename, &serde_json::to_vec(&doc.raw)?)?;
         Ok(doc.tag)
     }
+    /// Starter registration already holds the library edit reservation. Preserve
+    /// existing aliases/unknown fields and, when previous registration or an
+    /// explicit manual choice is plausible, preserve an explicit unstar.
+    pub(crate) fn register_starter(
+        item: &Item,
+        preserve_explicit_unstar: bool,
+        default_name: Option<&str>,
+    ) -> Result<()> {
+        let filename = format!("tag-{}.json", item.id);
+        let mut doc = Document::read(&home().join(&filename))
+            .context("Invalid favorite metadata; original retained")?;
+        let preserve_unstar =
+            preserve_explicit_unstar && doc.raw.get("favorite") == Some(&json!(false));
+        let mut changed = false;
+        if !preserve_unstar && !doc.tag.favorite {
+            doc.tag.favorite = true;
+            doc.raw["favorite"] = json!(true);
+            changed = true;
+        }
+        if !preserve_unstar
+            && doc.raw.get("name").is_none()
+            && let Some(name) = default_name
+        {
+            doc.tag.rename(name, &item.info.title)?;
+            doc.raw["name"] = json!(doc.tag.name);
+            changed = true;
+        }
+        if changed {
+            save(&filename, &serde_json::to_vec(&doc.raw)?)?;
+        }
+        let visible = Tag::read(item)?;
+        ensure!(
+            visible.favorite == doc.tag.favorite && visible.name == doc.tag.name,
+            "Starter metadata was not saved"
+        );
+        Ok(())
+    }
+
     pub fn matches(&self, title: &str, query: &str, only: bool) -> bool {
         (!only || self.favorite) && title.to_lowercase().contains(&query.trim().to_lowercase())
     }

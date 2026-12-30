@@ -252,7 +252,24 @@ fn detach(id: &str) -> Result<PathBuf> {
             .context("Removal directory name")?
             .replacen(".removing-", ".removed-", 1),
     );
-    move_no_replace(&staging, &committed)
+    // The final directory rename can also encounter a transient sharing
+    // violation after individual slots moved successfully. Keep the journal
+    // uncommitted and revalidate before each bounded, no-replace retry.
+    let mut commit = move_no_replace(&staging, &committed);
+    for delay in [65, 130, 260, 520] {
+        if !matches!(
+            commit.as_ref().err().and_then(io::Error::raw_os_error),
+            Some(5 | 32 | 33)
+        ) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(delay));
+        if check_tree(&staging, 0).is_err() {
+            continue;
+        }
+        commit = move_no_replace(&staging, &committed);
+    }
+    commit
         .with_context(|| format!("Remaining files are in {}", staging.display()))
         .context(IncompleteRollback)?;
     Ok(committed)

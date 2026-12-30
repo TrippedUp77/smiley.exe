@@ -8746,3 +8746,6 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
+## Bundled BlackHole Spectacle / Event Horizon v1.0.0
+MIT license in EventHorizon-Native-DX12-Lively.zip; original dependency licenses in EventHorizon-Third-Party-Notices.zip.
+https://github.com/TrippedUp77/BlackHole_Spectacle/releases/tag/v1.0.0

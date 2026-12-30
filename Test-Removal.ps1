@@ -4,7 +4,7 @@ $run=New-Item -ItemType Directory -Path "$PSScriptRoot\lab\removal-$([guid]::New
 $root="$run\data"
 $env:SMILEY_HOME=$root
 $ctl="$Bin\smileyctl.exe"
-$library="$HOME\AppData\Local\Stillwater\library"
+$library="$PSScriptRoot\lab\grid-baseline\library"
 if ((& $ctl status) -notmatch '^host=0x0 '){throw 'Lab host busy'}
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
@@ -48,6 +48,9 @@ function Add-Sample($part) {
 $red=Add-Sample '6e5436c1'
 $amber=Add-Sample '03e82140'
 $web=Add-Sample '0486fa39'
+Set-Content "$root\raptors-inputfix-v1.done" 1
+$ver=(Get-Item "$Bin\Smiley.exe").VersionInfo.ProductVersion
+Set-Content "$root\release-notes-$ver.seen" $ver -NoNewline
 if((Get-FileHash "$root\library\$amber\files\DinoEye.exe").Hash -ne 'EC5A63DBE51A96C489BDF0813AF38011E37D228F6F72AC65B3E6E32523B0109B' -or (Get-Content "$root\library\$amber\files\LivelyInfo.json" -Raw|ConvertFrom-Json).Arguments){throw 'Wrong input build'}
 $paths=Get-Item "$library\6e5436c1*\files","$library\03e82140*\files","$library\0486fa39*\files" | Get-ChildItem -File -Recurse | Select-Object -ExpandProperty FullName
 $original=Get-FileHash -LiteralPath $paths
@@ -148,7 +151,7 @@ try {
  Start-Sleep -Seconds 1
  if((& $ctl status) -notmatch 'Idle' -or @(& $ctl list).Count){throw 'Restart failed'}
  'Empty state survived restart'
- $clip=(Get-Item "$library\b4e5aa9b*\files\kitten.mp4").FullName
+ $clip=(Get-Item "$PSScriptRoot\lab\loop-test\middle.mp4").FullName
  $baseHash=(Get-FileHash $clip).Hash
  $result=& $ctl import $clip
  if($LASTEXITCODE -or $result -notmatch '([a-f0-9]{64})'){throw 'Video import failed'}

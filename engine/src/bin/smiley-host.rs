@@ -232,12 +232,44 @@ struct Host {
     settling: u32,
     request: isize,
     acknowledged: isize,
+    switch: Option<isize>,
+    last_played: String,
     ready: bool,
     config_loaded: bool,
     // Keep the token separate from request: an old live player must never
     // acknowledge an Apply whose new settings have not yet been read.
     config_retry: Option<(Instant, isize)>,
     config_backoff_ms: u32,
+}
+fn record_recent_at(path: &std::path::Path, id: &str) -> Result<()> {
+    // Defaults are only valid when the history really does not exist. Never
+    // overwrite a malformed, unreadable or non-regular history with a new list.
+    let mut ids: Vec<String> = match std::fs::symlink_metadata(path) {
+        Ok(_) => read_json(path).context("Cannot read recent.json; prior history preserved")?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(e) => return Err(e).context("Cannot inspect recent.json; prior history preserved"),
+    };
+    ensure!(
+        ids.iter()
+            .all(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit())),
+        "Invalid library IDs in recent.json; prior history preserved"
+    );
+    ids.retain(|s| s != id);
+    ids.truncate(9999);
+    ids.insert(0, id.into());
+    smiley::installation::atomic_write(path, &serde_json::to_vec(&ids)?)
+}
+fn confirm_switch(id: &str, token: isize) {
+    if !Config::load().is_ok_and(|c| c.selected == id) {
+        return;
+    }
+    let _ = record_recent_at(&home().join("recent.json"), id);
+    unsafe {
+        let ui = FindWindowW(ui_name().as_ptr(), null());
+        if !ui.is_null() {
+            PostMessageW(ui, PLAY_CONFIRMED, 0, token);
+        }
+    }
 }
 impl Host {
     fn report(&mut self, s: String) {
@@ -342,6 +374,11 @@ impl Host {
         let released = !changed || self.stop();
         if c.selected.is_empty() {
             self.manual = false;
+        }
+        if self.config.selected != c.selected {
+            self.switch = (token != 0 || !self.config.selected.is_empty()).then_some(token);
+        } else if token != 0 && self.switch.is_some() {
+            self.switch = Some(token);
         }
         self.config = c;
         self.failures = 0;
@@ -473,13 +510,22 @@ impl Host {
             self.report("Placing wallpaper…".into());
             return Ok(90);
         }
-        if self.settling != 0 || self.paused != paused {
+        if self.settling != 0
+            || self.paused != paused
+            || (self.ready && self.status.starts_with("Starting"))
+        {
             self.settling = 0;
             unsafe {
                 ShowWindowAsync(p.window, if paused { SW_HIDE } else { SW_SHOWNOACTIVATE });
             }
             self.paused = paused;
-            let state = if paused { "Paused" } else { "Playing" };
+            let state = if paused {
+                "Paused"
+            } else if self.ready {
+                "Playing"
+            } else {
+                "Starting"
+            };
             let mut status = format!(
                 "{state} • pid {} • {} × {} • HWND {:?}",
                 p.id,
@@ -495,6 +541,9 @@ impl Host {
         if !paused {
             repair_order(window, d);
         }
+        if let Some(token) = self.take_play_confirmation(paused) {
+            confirm_switch(&self.last_played, token);
+        }
         if self.ready && self.request != 0 {
             self.acknowledge_applied(if paused {
                 APPLIED_DEFERRED
@@ -507,6 +556,31 @@ impl Host {
         }
         Ok(3000)
     }
+    fn take_play_confirmation(&mut self, paused: bool) -> Option<isize> {
+        if self.ready
+            && !paused
+            && self.config_retry.is_none()
+            && !self.config.selected.is_empty()
+            && self.last_played != self.config.selected
+        {
+            self.last_played.clone_from(&self.config.selected);
+            // First visible playback must enter history even on a cold CLI
+            // select/normal startup; zero can never arm a GUI switch sound.
+            Some(self.switch.take().unwrap_or_default())
+        } else {
+            None
+        }
+    }
+    fn retry_after_sync_error(&mut self, now: Instant) -> u32 {
+        self.stop();
+        // A failed renderer start is not a completed or superseded selection.
+        // Keep the pending request and confirmation for the actual ready
+        // player, including a later explicit reapply of this same wallpaper.
+        self.failures += 1;
+        let delay = 1u32 << self.failures.min(4);
+        self.retry = Some(now + Duration::from_secs(delay as _));
+        delay * 1000
+    }
     fn check(&mut self) -> u32 {
         if let Some(token) = self.retry_due(Instant::now()) {
             self.reload(token);
@@ -514,11 +588,7 @@ impl Host {
         let wait = match self.sync() {
             Ok(ms) => ms,
             Err(e) => {
-                self.stop();
-                self.request = 0;
-                self.failures += 1;
-                let delay = 1u32 << self.failures.min(4);
-                self.retry = Some(Instant::now() + Duration::from_secs(delay as _));
+                let delay = self.retry_after_sync_error(Instant::now());
                 self.report(format!(
                     "{} • {e:#}",
                     if self.failures >= 4 {
@@ -527,7 +597,7 @@ impl Host {
                         "Retrying"
                     }
                 ));
-                delay * 1000
+                delay
             }
         };
         self.flush_status();
@@ -849,6 +919,170 @@ fn main() {
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+
+    fn selected_config(id: &str) -> Config {
+        Config {
+            selected: id.into(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn recovered_renderer_confirms_pending_switch_once_when_ready_and_unpaused() {
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        let now = Instant::now();
+        let mut state = Host {
+            config: selected_config(&a),
+            config_loaded: true,
+            last_played: a.clone(),
+            ..Default::default()
+        };
+        assert!(state.reload_config(Ok(selected_config(&b)), 71, now));
+        assert_eq!(state.switch, Some(71));
+        assert_eq!(state.request, 71);
+        assert_eq!(state.retry_after_sync_error(now), 2000);
+        assert_eq!(state.request, 71);
+        assert_eq!(state.switch, Some(71));
+        assert_eq!(state.last_played, a);
+        assert_eq!(state.take_play_confirmation(false), None);
+        state.ready = true;
+        assert_eq!(state.take_play_confirmation(true), None);
+        assert_eq!(state.take_play_confirmation(false), Some(71));
+        assert_eq!(state.last_played, b);
+        assert_eq!(state.take_play_confirmation(false), None);
+    }
+
+    #[test]
+    fn reapplying_after_four_errors_rearms_latest_token_without_duplicates() {
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        let now = Instant::now();
+        let mut state = Host {
+            config: selected_config(&a),
+            config_loaded: true,
+            last_played: a,
+            ..Default::default()
+        };
+        assert!(state.reload_config(Ok(selected_config(&b)), 71, now));
+        for delay in [2000, 4000, 8000, 16000] {
+            assert_eq!(state.retry_after_sync_error(now), delay);
+        }
+        assert_eq!(state.failures, 4);
+        assert!(state.reload_config(Ok(selected_config(&b)), 72, now));
+        assert_eq!(state.failures, 0);
+        assert!(state.retry.is_none());
+        assert_eq!(state.request, 72);
+        state.ready = true;
+        assert_eq!(state.take_play_confirmation(false), Some(72));
+        assert_eq!(state.take_play_confirmation(false), None);
+    }
+
+    #[test]
+    fn never_confirms_old_selection_while_new_settings_are_unreadable() {
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        let c = "c".repeat(64);
+        let now = Instant::now();
+        let mut state = Host {
+            config: selected_config(&a),
+            config_loaded: true,
+            last_played: a.clone(),
+            ..Default::default()
+        };
+        assert!(state.reload_config(Ok(selected_config(&b)), 71, now));
+        state.retry_after_sync_error(now);
+        assert!(!state.reload_config(Err(anyhow::anyhow!("locked")), 72, now));
+        state.ready = true;
+        assert_eq!(state.take_play_confirmation(false), None);
+        assert_eq!(state.last_played, a);
+        assert!(state.reload_config(Ok(selected_config(&c)), 72, now));
+        assert_eq!(state.take_play_confirmation(false), Some(72));
+        assert_eq!(state.last_played, c);
+        assert_eq!(state.take_play_confirmation(false), None);
+    }
+
+    #[test]
+    fn first_actual_playback_records_silent_history_and_resume_does_not_reconfirm() {
+        let a = "a".repeat(64);
+        let now = Instant::now();
+        let mut state = Host::default();
+        assert!(state.reload_config(Ok(selected_config(&a)), 0, now));
+        assert_eq!(state.take_play_confirmation(false), None);
+        state.ready = true;
+        assert_eq!(state.take_play_confirmation(true), None);
+        assert_eq!(state.take_play_confirmation(false), Some(0));
+        assert_eq!(state.last_played, a);
+        assert_eq!(state.take_play_confirmation(true), None);
+        assert_eq!(state.take_play_confirmation(false), None);
+        assert!(state.reload_config(Ok(selected_config(&a)), 73, now));
+        assert_eq!(state.take_play_confirmation(false), None);
+    }
+
+    fn recent_test_dir() -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "smiley-recent-{}-{}",
+            std::process::id(),
+            std::time::UNIX_EPOCH.elapsed().unwrap().as_nanos()
+        ));
+        std::fs::create_dir(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn malformed_history_is_preserved_and_only_absent_history_defaults() {
+        use std::fs;
+        let dir = recent_test_dir();
+        let path = dir.join("recent.json");
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        record_recent_at(&path, &a).unwrap();
+        assert_eq!(read_json::<Vec<String>>(&path).unwrap(), vec![a.clone()]);
+        for malformed in [
+            b"{".as_slice(),
+            b"{}".as_slice(),
+            br#"["not-a-digest"]"#.as_slice(),
+        ] {
+            fs::write(&path, malformed).unwrap();
+            assert!(record_recent_at(&path, &b).is_err());
+            assert_eq!(fs::read(&path).unwrap(), malformed);
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        }
+        fs::write(&path, serde_json::to_vec(&vec![a.clone()]).unwrap()).unwrap();
+        record_recent_at(&path, &b).unwrap();
+        record_recent_at(&path, &b).unwrap();
+        assert_eq!(read_json::<Vec<String>>(&path).unwrap(), vec![b, a]);
+        fs::remove_file(&path).unwrap();
+        fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn locked_history_retains_bytes_without_leaking_temp_files() {
+        use std::fs::{self, OpenOptions};
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
+        let dir = recent_test_dir();
+        let path = dir.join("recent.json");
+        let a = "a".repeat(64);
+        let b = "b".repeat(64);
+        let original = serde_json::to_vec(&vec![a.clone()]).unwrap();
+        fs::write(&path, &original).unwrap();
+        for share in [0, FILE_SHARE_READ] {
+            let lock = OpenOptions::new()
+                .read(true)
+                .share_mode(share)
+                .open(&path)
+                .unwrap();
+            assert!(record_recent_at(&path, &b).is_err());
+            drop(lock);
+            assert_eq!(fs::read(&path).unwrap(), original);
+            assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        }
+        record_recent_at(&path, &b).unwrap();
+        assert_eq!(read_json::<Vec<String>>(&path).unwrap(), vec![b, a]);
+        fs::remove_file(&path).unwrap();
+        fs::remove_dir(&dir).unwrap();
+    }
 
     #[test]
     fn pending_status_recovers_without_waiting_for_a_state_change() {

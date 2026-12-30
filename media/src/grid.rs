@@ -135,6 +135,7 @@ pub struct Grid {
     pub tags: Vec<Tag>,
     pub shown: Vec<usize>,
     pub only: bool,
+    compact: bool,
     pub query: String,
     pub active: String,
     pub status: String,
@@ -168,8 +169,21 @@ impl Grid {
         self.width = r.right;
         self.height = r.bottom;
         self.gap = scale(10, d);
-        self.cols = ((r.right + self.gap) / scale(188, d)).clamp(1, 9);
-        self.step = ((self.cell() - self.gap) * 9 / 16).min(scale(165, d)) + scale(55, d);
+        self.cols = ((r.right + self.gap)
+            / scale(
+                if self.compact {
+                    163
+                } else if r.right < scale(530, d) {
+                    211
+                } else {
+                    248
+                },
+                d,
+            ))
+        .clamp(1, 9);
+        self.step = ((self.cell() - self.gap) * 9 / 16)
+            .min(scale(if self.compact { 92 } else { 136 }, d))
+            + scale(55, d);
         self.offset = self.offset.clamp(0, self.max());
     }
     fn card(&self, j: usize) -> RECT {
@@ -253,6 +267,7 @@ impl Library {
         cache.front()?.1.as_ref()
     }
     pub fn populate(&mut self, h: HWND) {
+        let keep = self.entries.get(self.selected).map(|i| i.id.clone());
         self.entries = catalog_items();
         self.schemas = self
             .entries
@@ -275,15 +290,18 @@ impl Library {
         self.selected = self
             .entries
             .iter()
-            .position(|i| i.id == self.grid.active)
+            .position(|i| Some(&i.id) == keep.as_ref())
+            .or_else(|| self.entries.iter().position(|i| i.id == self.grid.active))
             .unwrap_or(usize::MAX);
         self.filter(h);
     }
     pub fn filter(&mut self, h: HWND) {
-        let mut rows: Vec<usize> = (0..self.entries.len())
-            .filter(|&i| self.grid.tags[i].matches(self.name(i), &self.grid.query, self.grid.only))
-            .collect();
-        rows.sort_by_cached_key(|&i| self.name(i).to_lowercase());
+        let rows = self.view.rows(
+            &self.entries,
+            &self.grid.tags,
+            &self.grid.query,
+            self.grid.only,
+        );
         let pick = rows
             .iter()
             .position(|&i| i == self.selected)
@@ -301,7 +319,7 @@ impl Library {
             self.grid.offset = 0;
         }
         self.pick(h, pick);
-        if self.removing.is_none() && self.dialog == 0 {
+        if self.removing.is_none() && self.dialog == 0 && self.panel.is_none() {
             self.mode(h, false);
         }
         refresh(child(h, ALL));
@@ -326,6 +344,7 @@ impl Library {
     }
     pub fn reveal(&mut self, h: HWND) {
         self.stop_scroll(h);
+        self.grid.compact = self.view.compact;
         self.grid.geometry(child(h, LIST), self.dpi.max(96));
         if let Some(j) = self.grid.shown.iter().position(|&i| i == self.selected) {
             let r = self.grid.card(j);
@@ -601,32 +620,42 @@ impl Library {
                     true,
                 );
             }
-            if active {
-                let label = if self.grid.status.starts_with("Playing") {
-                    "PLAYING"
-                } else if self.grid.status.starts_with("Paused") {
-                    "PAUSED"
+            let damaged = self.entries[i].damage().is_some();
+            if active || on || damaged {
+                let a0 = if damaged {
+                    "DAMAGED"
+                } else if active && self.grid.status.starts_with("Playing") {
+                    "● PLAYING"
+                } else if active {
+                    "Ⅱ PAUSED"
                 } else {
-                    "APPLIED"
+                    "▣ SELECTED"
                 };
-                let badge = rect_xy(x + s(8), y + s(8), s(65), s(20));
-                fill(dc, badge, LAVENDER);
-                text(dc, f[3], badge, label, BG, true);
+                let badge = rect_xy(s(8), a - s(27), s(82), s(22));
+                let col = if damaged { GOLD } else { LAVENDER };
+                fill(dc, badge, if active || damaged { col } else { BG });
+                frame(dc, badge, col, s(1));
+                text(
+                    dc,
+                    f[3],
+                    badge,
+                    a0,
+                    if active || damaged { BG } else { col },
+                    true,
+                );
+                if on && (active || damaged) {
+                    let z = rect_xy(s(8), s(8), s(78), s(20));
+                    fill(dc, z, BG);
+                    text(dc, f[3], z, "SELECTED", LAVENDER, true);
+                }
             }
             // Damaged imports are identifiable by their ID and backend, but
             // they expose no star/edit action. Keep the existing tag unchanged.
             if self.entries[i].damage().is_none() {
                 let star = rect_xy(r.right - s(34), y + s(7), s(27), s(25));
                 fill(dc, star, BG);
-                let fav = self.grid.tags[i].favorite;
-                text(
-                    dc,
-                    f[1],
-                    star,
-                    if fav { "★" } else { "☆" },
-                    if fav { GOLD } else { WHITE },
-                    true,
-                );
+                frame(dc, star, LINE, s(1));
+                explorer::star(dc, star, self.grid.tags[i].favorite, d);
             }
             text(
                 dc,
@@ -636,10 +665,18 @@ impl Library {
                 if on { LAVENDER } else { WHITE },
                 false,
             );
+            let kind = match self.entries[i].backend() {
+                "Native" => NATIVE,
+                "Video" => VIDEO,
+                "Image" => IMAGE,
+                "Web" => WEB,
+                _ => ALL,
+            };
+            glyph(dc, kind, rect_xy(s(11), a + s(25), s(13), s(13)), DIM);
             text(
                 dc,
                 f[3],
-                rect_xy(x + s(10), y + a + s(23), w - s(20), s(17)),
+                rect_xy(x + s(30), y + a + s(23), w - s(40), s(17)),
                 &self.entries[i].backend().to_uppercase(),
                 DIM,
                 false,
@@ -751,8 +788,10 @@ impl Library {
             WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 if let Some(k) = self.grid.hit(b) {
                     let r = self.grid.card(k);
-                    let star = b as i16 as i32 >= r.right - scale(39, self.dpi)
-                        && (b >> 16) as i16 as i32 <= r.top + scale(36, self.dpi);
+                    let star = (scale(7, self.dpi)..=scale(34, self.dpi))
+                        .contains(&(r.right - b as i16 as i32))
+                        && (scale(7, self.dpi)..=scale(32, self.dpi))
+                            .contains(&((b >> 16) as i16 as i32 - r.top));
                     unsafe {
                         SetFocus(h);
                     }

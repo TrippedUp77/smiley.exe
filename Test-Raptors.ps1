@@ -1,4 +1,4 @@
-param([string]$Release="$PSScriptRoot\dist\0.4.2",[Parameter(Mandatory)][string]$PreviousSetup,[string]$Fixture="$PSScriptRoot\lab\loop-test\middle.mp4")
+param([string]$Release="$PSScriptRoot\dist\0.4.3",[Parameter(Mandatory)][string]$PreviousSetup,[string]$Fixture="$PSScriptRoot\lab\loop-test\middle.mp4")
  $ErrorActionPreference="Stop"
 if((Get-FileHash $PreviousSetup).Hash -ne "9E34E8AAA0273925DB2D22A5E2A6EA1A747690FEA010E2F7CF06156E73152C6C"){throw "Expected RC7"}
 Add-Type -AssemblyName System.Drawing
@@ -80,11 +80,11 @@ function New-Lab {
  $script:root=(New-Item -ItemType Directory "$PSScriptRoot\lab\raptors-$([guid]::NewGuid())").FullName
  $env:SMILEY_HOME="$root\data"
  $script:program="$root\Install\Programs\Smiley"
- $script:Bin="$program\0.4.2"
+ $script:Bin="$program\0.4.3"
  $script:ctl="$Bin\smileyctl.exe"
  $script:data=$env:SMILEY_HOME
  New-Item -ItemType Directory $data|Out-Null
- foreach($v in '0.4.1-rc.7','0.4.2'){Set-Content "$data\release-notes-$v.seen" $v -NoNewline}
+ foreach($v in '0.4.1-rc.7','0.4.3'){Set-Content "$data\release-notes-$v.seen" $v -NoNewline}
  "Lab $root"
 }
 function Test-ImportWarning {
@@ -105,7 +105,7 @@ function Test-ExitDuringImportWarning {
 }
 function Test-Idle {
  if((& $ctl status) -notmatch '^host=0x0 '){throw 'Unexpected active host'}
- if(Get-Process DinoEye,RedRaptor -ErrorAction Ignore |Where-Object Path -like "$data\*"){throw 'Unexpected renderer'}
+ if(Get-Process DinoEye,RedRaptor,EventHorizon -ErrorAction Ignore |Where-Object Path -like "$data\*"){throw 'Unexpected renderer'}
 }
 function Test-Favorites($count){
  Open-Grid
@@ -119,27 +119,28 @@ function Import-Fixture($src){
  $Matches[1]
 }
 $candidateSetup="$Release\SmileySetup.exe"
-if((Get-Item -LiteralPath $candidateSetup).VersionInfo.ProductVersion -cne '0.4.2'){throw 'Expected stable v0.4.2 installer'}
+if((Get-Item -LiteralPath $candidateSetup).VersionInfo.ProductVersion -cne '0.4.3'){throw 'Expected stable 0.4.3 installer'}
 $amber='bdaecf6a865e5984478694aa117e6486d805e93721d98a51dc5408e053377806'
 $red='3b83084b6b0ceb52e18c8e6379683e993661a8830236b2dfa8874b5c5b6607c6'
+$blackhole='bc06be80b08b1710498b7e3603bd323abb0165c1520a5b594e3fb04bc128eb02'
 try{
  New-Lab
  Install-Lab $candidateSetup
  if(Test-Path "$data\library"){throw 'Import before launch'}
- Test-Favorites 2
+ Test-Favorites 3
  Save-Preview 'clean-favorites'
  if(Test-Path "$data\settings.json"){
   $cfg=Get-Content "$data\settings.json" -Raw|ConvertFrom-Json
   if($cfg.selected -or $cfg.trusted){throw 'Trust or selection changed'}
  }
- foreach($id in $amber,$red){
+ foreach($id in $amber,$red,$blackhole){
   if(!(Get-Content "$data\tag-$id.json" -Raw|ConvertFrom-Json).favorite){throw "Missing $id"}
  }
  Close-Grid
- Test-Favorites 2
+ Test-Favorites 3
  Select-Row 0
  Invoke-Control 37
- Test-Count 1
+ Test-Count 2
  Select-Row 0
  Invoke-Control 32
  $p.Refresh()
@@ -148,8 +149,8 @@ try{
  [void][LibraryTest]::PostMessageW($dialog,273,6,0)
  Start-Sleep -Milliseconds 1000
  Close-Grid
- Test-Favorites 0
- if(@(Get-ChildItem "$data\library" -Directory).Count -ne 1){throw 'Deletion did not persist'}
+ Test-Favorites 1
+ if(@(Get-ChildItem "$data\library" -Directory).Count -ne 2){throw 'Deletion did not persist'}
  Close-Grid
  'PASS clean, repeated, unstar, confirmed deletion and reopen'
  New-Lab
@@ -166,12 +167,12 @@ try{
  @{favorite=$true;name='Movie'}|ConvertTo-Json|Set-Content "$data\tag-$id.json"
  @{favorite=$false;name='Original';extra=82}|ConvertTo-Json|Set-Content "$data\tag-$amber.json"
  function Get-Preserved {
-  Get-ChildItem "$data\library","$program\0.4.1-rc.7" -Recurse -File|Get-FileHash
+  Get-ChildItem "$data\library","$program\0.4.1-rc.7" -Recurse -File|Where-Object FullName -notlike "$data\library\$blackhole\*"|Get-FileHash
   Get-FileHash "$data\settings.json","$data\tag-$id.json","$data\prefs-$id.json","$program\Smiley.exe"
  }
  $before=Get-Preserved
  Install-Lab $candidateSetup
- Test-Favorites 3
+ Test-Favorites 4
  Save-Preview 'upgraded-favorites'
  Close-Grid
  $tag=Get-Content "$data\tag-$amber.json" -Raw|ConvertFrom-Json
@@ -179,12 +180,12 @@ try{
  if(Compare-Object $before (Get-Preserved) -Property Path,Hash){throw 'Upgrade changed data'}
  Set-Content "$program\current-version.txt" '0.4.1-rc.7' -NoNewline
   $Bin="$program\0.4.1-rc.7"
- Test-Favorites 3
+ Test-Favorites 4
  if($p.Path -notlike '*0.4.1-rc.7\Smiley.exe'){throw "Rollback $($p.Path)"}
  Close-Grid
- Set-Content "$program\current-version.txt" '0.4.2' -NoNewline
- $Bin="$program\0.4.2"
- Test-Favorites 3
+ Set-Content "$program\current-version.txt" '0.4.3' -NoNewline
+ $Bin="$program\0.4.3"
+ Test-Favorites 4
  Close-Grid
  if(Compare-Object $before (Get-Preserved) -Property Path,Hash){throw 'Rollback changed data'}
  'PASS RC7 upgrade, matching ZIP and equivalent renamed import, preserved video prefs, trust, selection, favorite, rollback and return'
@@ -195,7 +196,7 @@ try{
  Open-Grid
  Test-ImportWarning
  Test-ExitDuringImportWarning
- if(!(Test-Path "$data\tag-$amber.json") -or (Test-Path "$data\library\$red")){throw 'Corrupted archive was not rejected'}
+ if(!(Test-Path "$data\tag-$amber.json") -or !(Test-Path "$data\tag-$blackhole.json") -or (Test-Path "$data\library\$red")){throw 'Corrupted archive was not rejected'}
  if($p.Path -ne "$Bin\Smiley.exe" -or !$Bin.StartsWith("$PSScriptRoot\lab\raptors-")){throw 'Not isolated'}
  # Simulate a crash at this checkpoint, with no graceful cleanup.
  $p.Kill()
@@ -211,9 +212,9 @@ try{
  $p.Kill()
  if(!$p.WaitForExit(4000)){throw 'Lab interruption failed'}
  Set-Content "$data\tag-$red.json" '{"name":"Recovered"}'
- Test-Favorites 1
+ Test-Favorites 2
  Close-Grid
- if(@(Get-ChildItem "$data\library" -Directory).Count -ne 2 -or !(Get-Content "$data\tag-$red.json" -Raw|ConvertFrom-Json).favorite){throw 'Retry failed'}
+ if(@(Get-ChildItem "$data\library" -Directory).Count -ne 3 -or !(Get-Content "$data\tag-$red.json" -Raw|ConvertFrom-Json).favorite){throw 'Retry failed'}
  'PASS bad ZIP, interrupted second import, bad tag, retry, no duplicates, retained unstar'
 }finally{
  if($p -and !$p.HasExited){[void]$p.CloseMainWindow();Start-Sleep -Milliseconds 500;$p.Refresh();if(!$p.HasExited){[void]$p.CloseMainWindow()}}

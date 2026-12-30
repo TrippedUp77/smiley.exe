@@ -15,7 +15,7 @@ use windows_sys::Win32::Storage::FileSystem::*;
 mod removal;
 mod starters;
 pub use removal::{LibraryEdit, recover_interrupted_removals, remove_import};
-pub use starters::seed_raptors;
+pub use starters::seed_favorites;
 
 pub fn home() -> PathBuf {
     env::var_os("SMILEY_HOME")
@@ -212,13 +212,19 @@ impl Item {
     }
     pub fn clicks(&self) -> bool {
         self.backend() == "Native"
-            && matches!(
-                hash_file(&self.entry).as_deref(),
+            && match hash_file(&self.entry).as_deref() {
                 Ok(
                     "ec5a63dbe51a96c489bdf0813af38011e37d228f6f72ac65b3e6e32523b0109b"
-                        | "dd3205e11afb1c24e8fdbe5654a520cdc999fce1312e68d7744e05a64e4e2b38"
-                )
-            )
+                    | "dd3205e11afb1c24e8fdbe5654a520cdc999fce1312e68d7744e05a64e4e2b38",
+                ) => true,
+                // The released Event Horizon native build is capture-free.
+                // Enable its intended click interaction only with the original
+                // empty arguments, after the usual separate package trust.
+                Ok("4691a7445c9b5d7f8572b855ab8f2788fb076148d01d7cefa0177481650f8494") => {
+                    self.info.arguments.as_deref().unwrap_or("").is_empty()
+                }
+                _ => false,
+            }
     }
 }
 pub fn items() -> Vec<Item> {

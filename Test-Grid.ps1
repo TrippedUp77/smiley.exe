@@ -110,6 +110,9 @@ try{
  Open-Grid
  "DPI $([LibraryTest]::GetDpiForWindow($w))"
  Save-Preview 'grid'
+ Invoke-Control 62
+ [void][LibraryTest]::MoveWindow($w,10,10,3500,2200,$true)
+ Start-Sleep -Milliseconds 250
  Test-Count 51
  Hit-Key 36
  if((Read-Selection) -ne 0){throw 'Home failed'}
@@ -118,13 +121,14 @@ try{
  Hit-Key 40
  $cols=(Read-Selection)-1
  "Columns $cols"
+ Invoke-Control 62
  [void][LibraryTest]::MoveWindow($w,40,50,2670,2140,$true)
  Start-Sleep -Milliseconds 320
  Hit-Key 36
  Hit-Key 40
  "Narrow columns $(Read-Selection)"
  if((Read-Selection) -ge $cols){throw 'Resize did not reflow'}
- Save-Preview 'narrow'
+ Save-Preview 'narrow-grid'
  Hit-Key 35
  if((Read-Selection) -ne 50){throw 'End failed'}
  Hit-Key 36
@@ -164,7 +168,12 @@ try{
  $tag=Get-Content $metadata -Raw|ConvertFrom-Json
  if ($tag.name -ne $new){throw 'Rename failed'}
  if(!$tag.favorite){
-  [void][LibraryTest]::PostMessageW($list,513,1,(54*65536+504))
+  $rect=[int[]]::new(4)
+  [void][LibraryTest]::GetWindowRect($list,$rect)
+  $span=$rect[2]-$rect[0]+30
+  $columns=[math]::Floor($span/(248*3))
+  $center=[int][math]::Floor($span/$columns)-30-60
+  [void][LibraryTest]::PostMessageW($list,513,1,(54*65536+$center))
   Start-Sleep -Milliseconds 300
  }
  if(!(Get-Content $metadata -Raw|ConvertFrom-Json).favorite){throw 'Tile star did not toggle'}

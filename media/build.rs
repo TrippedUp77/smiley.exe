@@ -31,6 +31,8 @@ fn main() {
             "WebView2Loader.dll",
             "DinoEye-Amber-DX12-InputFix.zip",
             "Red-Iris-Raptor-DX12-InputFix.zip",
+            "EventHorizon-Native-DX12-Lively.zip",
+            "EventHorizon-Third-Party-Notices.zip",
             "THIRD-PARTY.txt",
             "README.md",
             "CHANGELOG.md",

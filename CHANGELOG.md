@@ -1,5 +1,19 @@
 # Smiley release notes
 
+## 0.4.3 (stable: native library refresh and bundled Favorites)
+
+- BlackHole Spectacle joins DinoEye Amber and Red Iris Raptor in the optional bundled native DX12 Favorites. The exact Event Horizon v1.0.0 release ZIP and its original third-party notices are included; choose Apply and review the normal trust prompt to play.
+- Starter registration now checks individual completion receipts rather than the historical aggregate flag. This repairs a reproduced marker-only profile in which the earlier manager skipped all missing Favorites.
+- Previously registered unstarred or deleted copies remain unchanged. Matching verified imports are reused, existing aliases and unknown fields stay intact, and one failed archive or damaged tag does not block other starters. Reopen the library to retry. Copies with an explicit manual unstar of BlackHole Spectacle remain unstarred.
+- No automatic playback or trust is granted.
+- Keep the selected inspector controls hidden while a report or rename dialog is open, including during resize.
+- Preserve the pending playback confirmation across renderer-start retries. Confirm genuinely new playback once, preserve malformed or locked history, and record initial actual playback silently.
+
+- Explore Favorites, recently used wallpapers and type filters. Choose Grid or Compact and collapse the Explorer for more room.
+- Pick one of six library backgrounds in Settings. Plain OLED is the default. Self-Writing respects reduced motion.
+- Sound FX plays Terminal Confirm on a new confirmed playback. It starts off for existing libraries and on for new users. Change it in Settings or the footer.
+- Library preferences stay on this PC.
+
 ## 0.4.2 (stable: library recovery and control reliability)
 
 - Favorites and display-name edits now merge the latest tag metadata. Unreadable or malformed metadata is left intact, and unknown fields are preserved.
