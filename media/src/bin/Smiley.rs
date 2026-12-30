@@ -441,6 +441,31 @@ fn refresh(h: HWND) {
         InvalidateRect(h, null(), 0);
     }
 }
+// Move children without copying stale client pixels or forcing a nested paint.
+// Once their final rectangles are in place, invalidate the parent and children together.
+fn move_control(h: HWND, x: i32, y: i32, w: i32, hgt: i32) {
+    unsafe {
+        SetWindowPos(
+            h,
+            null_mut(),
+            x,
+            y,
+            w,
+            hgt,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS,
+        );
+    }
+}
+fn redraw_layout(h: HWND) {
+    unsafe {
+        RedrawWindow(
+            h,
+            null(),
+            null_mut(),
+            RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_NOERASE,
+        );
+    }
+}
 fn ask(h: HWND, s: &str) -> bool {
     unsafe {
         MessageBoxW(
@@ -981,10 +1006,10 @@ impl Library {
                 (CANCEL, mid + 6, cy + 50, 98, 34),
                 (OK, mid + 112, cy + 50, 100, 34),
             ] {
-                MoveWindow(child(h, id), s(l), s(t), s(a), s(b), 1);
+                move_control(child(h, id), s(l), s(t), s(a), s(b));
             }
             self.reveal(h);
-            refresh(h)
+            redraw_layout(h)
         }
     }
     fn draw(&mut self, d: &DRAWITEMSTRUCT) {
@@ -1968,11 +1993,11 @@ mod release_note_tests {
     #[test]
     fn current_release_notes_are_bundled_and_scoped() {
         let notes = release_notes(CHANGELOG, VERSION).expect("Missing current release notes");
-        assert!(notes.contains("aspect ratio"));
-        assert!(notes.contains("Selected Wallpaper"));
-        assert!(notes.contains("shorter window heights"));
+        assert!(notes.contains("Add Folder"));
+        assert!(notes.contains("resizing"));
+        assert!(notes.contains("redraw"));
         assert!(!notes.contains("individual completion receipts"));
-        assert_eq!(VERSION, "0.4.4");
+        assert_eq!(VERSION, "0.4.5");
         assert!(!notes.contains("Amber Raptor (DinoEye Amber)"));
         assert!(!notes.contains("silently download eligible releases"));
     }

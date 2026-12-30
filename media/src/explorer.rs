@@ -329,9 +329,7 @@ impl Library {
             ..
         } = plan;
         let s = |n| scale(n, self.dpi);
-        let put = |id, a, b, c, d| unsafe {
-            MoveWindow(child(h, id), s(a), s(b), s(c), s(d), 1);
-        };
+        let put = |id, a, b, c, d| move_control(child(h, id), s(a), s(b), s(c), s(d));
         unsafe {
             EnableWindow(child(h, FOLD), (w >= 1030) as _);
         }

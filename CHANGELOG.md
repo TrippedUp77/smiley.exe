@@ -1,5 +1,10 @@
 # Smiley release notes
 
+## 0.4.5 (stable: resize redraw hotfix)
+
+- Prevent stale pixels or clipped labels on Add File, Add Folder and other library controls after resizing or restoring/maximizing. Move controls without copying their old pixels, then redraw all controls at their final positions.
+- The v0.4.4 full-image preview fit and compact inspector remain unchanged.
+
 ## 0.4.4 (stable: responsive selected wallpaper preview)
 
 - Preserve the full thumbnail aspect ratio in the Selected Wallpaper inspector; letterbox instead of crop. Grid thumbnails retain their previous crop-to-fill appearance.
