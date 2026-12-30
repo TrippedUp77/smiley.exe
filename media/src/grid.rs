@@ -225,7 +225,12 @@ pub fn value(h: HWND, id: usize) -> String {
 }
 impl Library {
     pub fn name(&self, i: usize) -> &str {
-        self.grid.tags[i].title(&self.entries[i])
+        let item = &self.entries[i];
+        if item.damage().is_some() {
+            &item.info.title
+        } else {
+            self.grid.tags[i].title(item)
+        }
     }
     pub fn picture(&mut self, i: usize) -> Option<&Thumbnail> {
         if self.removing.is_some() || i >= self.entries.len() {
@@ -248,11 +253,18 @@ impl Library {
         cache.front()?.1.as_ref()
     }
     pub fn populate(&mut self, h: HWND) {
-        self.entries = items();
+        self.entries = catalog_items();
         self.schemas = self
             .entries
             .iter()
-            .filter(|i| i.base.join("LivelyProperties.json").is_file())
+            .filter(|i| {
+                i.damage().is_none()
+                    && i.base.join("LivelyProperties.json").is_file()
+                    && !i
+                        .warnings
+                        .iter()
+                        .any(|w| w == "Invalid properties preserved")
+            })
             .map(|i| i.id.clone())
             .collect();
         self.grid.tags = self.entries.iter().map(Tag::load).collect();
@@ -327,17 +339,16 @@ impl Library {
     pub fn edit_tag(&mut self, h: HWND, name: Option<String>) -> Result<()> {
         let i = self.selected;
         let item = self.entries.get(i).context("Select a wallpaper first")?;
-        let mut tag = self.grid.tags[i].clone();
-        if let Some(s) = name {
-            if s.is_empty() {
-                tag.name.clear()
-            } else {
-                tag.rename(&s, &item.info.title)?
-            }
+        ensure!(
+            item.damage().is_none(),
+            "Damaged import; see Diagnostics or remove it"
+        );
+        let tag = if let Some(s) = name {
+            Tag::set_name(item, &s)?
         } else {
-            tag.favorite = !tag.favorite
-        }
-        tag.save(item)?;
+            // Apply the requested displayed state against the latest metadata.
+            Tag::set_favorite(item, !self.grid.tags[i].favorite)?
+        };
         self.grid.tags[i] = tag;
         self.filter(h);
         Ok(())
@@ -602,17 +613,21 @@ impl Library {
                 fill(dc, badge, LAVENDER);
                 text(dc, f[3], badge, label, BG, true);
             }
-            let star = rect_xy(r.right - s(34), y + s(7), s(27), s(25));
-            fill(dc, star, BG);
-            let fav = self.grid.tags[i].favorite;
-            text(
-                dc,
-                f[1],
-                star,
-                if fav { "★" } else { "☆" },
-                if fav { GOLD } else { WHITE },
-                true,
-            );
+            // Damaged imports are identifiable by their ID and backend, but
+            // they expose no star/edit action. Keep the existing tag unchanged.
+            if self.entries[i].damage().is_none() {
+                let star = rect_xy(r.right - s(34), y + s(7), s(27), s(25));
+                fill(dc, star, BG);
+                let fav = self.grid.tags[i].favorite;
+                text(
+                    dc,
+                    f[1],
+                    star,
+                    if fav { "★" } else { "☆" },
+                    if fav { GOLD } else { WHITE },
+                    true,
+                );
+            }
             text(
                 dc,
                 f[1],
@@ -741,14 +756,15 @@ impl Library {
                     unsafe {
                         SetFocus(h);
                     }
-                    if star && self.checking.is_none() {
+                    let playable_row = self.entries[self.grid.shown[k]].damage().is_none();
+                    if star && playable_row && self.checking.is_none() {
                         self.pick(parent, k);
                         if let Err(e) = self.edit_tag(parent, None) {
                             alert(parent, &e.to_string())
                         }
                     } else {
                         self.pick(parent, k);
-                        if m == WM_LBUTTONDBLCLK {
+                        if playable_row && m == WM_LBUTTONDBLCLK {
                             unsafe {
                                 PostMessageW(parent, WM_APP + 19, 23, 0);
                             }

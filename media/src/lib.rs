@@ -12,6 +12,16 @@ use windows_sys::{
     core::w,
 };
 pub const UPDATE: u32 = WM_APP + 30;
+pub const PREFERENCES_RETRY: usize = 2;
+pub fn preference_retry_timer(h: HWND, delay: Option<u32>) {
+    unsafe {
+        if let Some(ms) = delay {
+            SetTimer(h, PREFERENCES_RETRY, ms, None);
+        } else {
+            KillTimer(h, PREFERENCES_RETRY);
+        }
+    }
+}
 unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
     unsafe {
         match m {

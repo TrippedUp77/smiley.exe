@@ -1,7 +1,7 @@
 #![windows_subsystem = "windows"]
 use anyhow::{Context, Result};
 use serde_json::json;
-use smiley::properties::{CHANGED, Sheet};
+use smiley::properties::{CHANGED, ControlsUnavailable, PlaybackPrefs, Sheet};
 use smiley::{desktop::wide, library::*};
 use smiley_media::*;
 use std::sync::mpsc;
@@ -46,15 +46,43 @@ fn script(web: &ICoreWebView2, js: &str) {
     }
 }
 
-fn refresh(web: &ICoreWebView2, item: &Item, button: usize) -> Result<()> {
-    let sheet = if item.base.join("LivelyProperties.json").is_file() {
-        Some(Sheet::load(item)?)
+fn refresh(
+    web: &ICoreWebView2,
+    item: &Item,
+    button: usize,
+    preferences: &mut PlaybackPrefs,
+    controls_disabled: &mut bool,
+    hwnd: windows_sys::Win32::Foundation::HWND,
+) -> Result<()> {
+    let had_snapshot = preferences.has_snapshot();
+    let (sheet, retry) = if !*controls_disabled && item.base.join("LivelyProperties.json").is_file()
+    {
+        match preferences.refresh(item) {
+            Ok((sheet, retry)) => (Some(sheet), retry),
+            Err(e) if e.is::<ControlsUnavailable>() => {
+                // Import deliberately preserves invalid optional controls.
+                // Keep the verified web page alive; do not rewrite its files
+                // or retry a broken schema on every frame or pointer event.
+                *controls_disabled = true;
+                let _ = save("web-error.txt", format!(
+                    "Optional controls disabled for {} ({}). Wallpaper remains playable.\n{e:#}",
+                    item.info.title, item.id
+                ).as_bytes());
+                (None, None)
+            }
+            Err(e) => return Err(e),
+        }
     } else {
-        None
+        (None, None)
     };
-    let values = sheet.as_ref().map_or(json!({}), Sheet::payload);
+    preference_retry_timer(hwnd, retry);
+    // Do not repeatedly run a wallpaper's property listeners while merely
+    // waiting for its saved preferences to become readable again.
+    if had_snapshot && retry.is_some() && button == 0 {
+        return Ok(());
+    }
+    let values = sheet.map_or(json!({}), Sheet::payload);
     let action = sheet
-        .as_ref()
         .and_then(|s| s.fields.as_object()?.iter().nth(button.checked_sub(1)?))
         .filter(|(_, p)| p["type"] == "button")
         .map(|(k, _)| k);
@@ -188,11 +216,23 @@ fn run() -> Result<()> {
             .replace(' ', "%20");
         web.Navigate(&HSTRING::from(format!("https://wallpaper.invalid/{name}")))?;
         let mut visible = None;
+        let mut preferences = PlaybackPrefs::default();
+        let mut controls_disabled = false;
         PostMessageW(h, UPDATE, 0, 0);
         let result = pump(h, |m| {
             match m.message {
                 CHANGED => {
-                    refresh(&web, &item, m.wParam)?;
+                    refresh(
+                        &web,
+                        &item,
+                        m.wParam,
+                        &mut preferences,
+                        &mut controls_disabled,
+                        h,
+                    )?;
+                }
+                WM_TIMER if m.wParam == PREFERENCES_RETRY => {
+                    refresh(&web, &item, 0, &mut preferences, &mut controls_disabled, h)?;
                 }
                 UPDATE => {
                     let mut r = Default::default();

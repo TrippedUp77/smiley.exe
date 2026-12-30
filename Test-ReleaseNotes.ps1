@@ -48,7 +48,13 @@ try {
  Open-Notes
  Wait-For { [NotesQA]::IsWindowVisible([NotesQA]::GetDlgItem($h,13)) -and ([NotesQA]::Text([NotesQA]::GetDlgItem($h,30))) -eq 'Dismiss' } 'First launch does not show notes'
  $t=[NotesQA]::Text([NotesQA]::GetDlgItem($h,13))
- if($t -notlike "*$version*" -or $t -notlike '*Amber Raptor*' -or $t -notlike '*Red Iris Raptor*' -or $t -notlike '*readiness*' -or $t -notlike '*settings*' -or $t -notlike '*stable*' -or $t -like '*silently download eligible releases*'){throw "Incomplete release notes: $t"}
+ $required=if($version -ceq '0.4.2'){
+  @('Favorites','preferences','optional Web controls','Damaged imports','Interrupted removals','modal','readiness')
+ }else{
+  @('Amber Raptor','Red Iris Raptor','readiness','settings','stable')
+ }
+ if($t -notlike "*$version*" -or $t -like '*silently download eligible releases*' -or ($version -ceq '0.4.2' -and $t -like '*Amber Raptor (DinoEye Amber)*')){throw "Incorrect release notes version: $t"}
+ foreach($term in $required){if($t -notlike "*$term*"){throw "Incomplete release notes ($term): $t"}}
  if(Test-Path -LiteralPath $marker){throw 'Notes were marked seen without dismissal'}
  Close-Notes
  if(Test-Path -LiteralPath $marker){throw 'Closing the window incorrectly dismissed the notes'}

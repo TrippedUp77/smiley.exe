@@ -7,12 +7,10 @@ fn main() -> anyhow::Result<()> {
     }
     let mut args = std::env::args().skip(1);
     let cmd = args.next().unwrap_or_default();
-    let _edit = matches!(
-        cmd.as_str(),
-        "import" | "select" | "set" | "reset" | "press"
-    )
-    .then(LibraryEdit::begin)
-    .transpose()?;
+    // Set/reset and explicit removal reserve their transactions internally.
+    let _edit = matches!(cmd.as_str(), "import" | "select" | "press")
+        .then(LibraryEdit::begin)
+        .transpose()?;
     match cmd.as_str() {
         "migrate" => println!("{}", upgrade()?),
         "fixture" => fixture(),
@@ -24,9 +22,39 @@ fn main() -> anyhow::Result<()> {
             }
         }
         "list" => {
-            for i in items() {
-                println!("{} | {} | {}", i.id, i.backend(), i.info.title)
+            for i in catalog_items() {
+                if let Some(reason) = i.damage() {
+                    println!(
+                        "{} | Damaged | {} | {}",
+                        i.id,
+                        i.info.title,
+                        reason.replace(['\r', '\n'], " ")
+                    );
+                } else {
+                    println!("{} | {} | {}", i.id, i.backend(), i.info.title);
+                }
             }
+        }
+        "recover-removals" => {
+            ensure!(
+                args.next().as_deref() == Some("--restore-safe") && args.next().is_none(),
+                "Use recover-removals --restore-safe to restore only validated incomplete removals. Ambiguous data will be retained."
+            );
+            let report = recover_interrupted_removals()?;
+            if report.is_empty() {
+                println!("No interrupted removals found.");
+            } else {
+                println!("{report}");
+            }
+        }
+        "remove" => {
+            let id = args.next().context("Expected full ID")?;
+            ensure!(
+                args.next().as_deref() == Some("--confirm-remove-import") && args.next().is_none(),
+                "Removing permanently deletes this Smiley import and its settings. Use remove ID --confirm-remove-import to confirm."
+            );
+            remove_import(&id)?;
+            println!("Removed Smiley import {id}; source files untouched.");
         }
         "preview" | "import" => println!(
             "{}",
@@ -80,7 +108,7 @@ fn main() -> anyhow::Result<()> {
             std::fs::read_to_string(home().join("status.txt")).unwrap_or_default()
         ),
         _ => println!(
-            "smileyctl migrate | props ID | set ID KEY JSON | press ID KEY | reset ID | desktop | selftest | detect | preview PATH | import PATH | list | select ID [--trust-this-digest] [--always|--automatic] [DISPLAY] | pause | resume | quit | status"
+            "smileyctl migrate | props ID | set ID KEY JSON | press ID KEY | reset ID | desktop | selftest | detect | preview PATH | import PATH | list | remove ID --confirm-remove-import | recover-removals --restore-safe | select ID [--trust-this-digest] [--always|--automatic] [DISPLAY] | pause | resume | quit | status"
         ),
     }
     Ok(())

@@ -1,6 +1,6 @@
 # Privacy Policy
 
-**Last updated: December 30, 2026 (0.4.1 stable)**
+**Last updated: December 30, 2026 (0.4.2 stable)**
 
 Smiley is a local-first, open-source Windows wallpaper engine. Its purpose is to display and manage wallpapers, not collect information about the people using it.
 

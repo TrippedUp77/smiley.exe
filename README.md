@@ -2,7 +2,7 @@
 
 **Because it makes you smile.**
 
-Windows 11 x64 · 0.4.1 · Native Rust and Win32
+Windows 11 x64 · 0.4.2 · Native Rust and Win32
 
 A lightweight, retro-styled wallpaper engine written in native Rust for Windows 11. The library and host use Win32; native executable wallpapers, still images and video do not require a browser engine. Compatible HTML/WebGL packages use WebView2 only when needed.
 
@@ -10,7 +10,7 @@ A lightweight, retro-styled wallpaper engine written in native Rust for Windows 
 
 ## Downloads and bundled Favorites
 
-**[Download stable v0.4.1](https://github.com/TrippedUp77/smiley.exe/releases/tag/v0.4.1)** · [Release notes](CHANGELOG.md)
+**[Download stable v0.4.2](https://github.com/TrippedUp77/smiley.exe/releases/tag/v0.4.2)** · [Release notes](CHANGELOG.md)
 
 This unsigned release includes both [DinoEye v0.2.1 Input Fix release ZIPs](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/tag/v0.2.1-native-inputfix) with their original licenses and notices. Keep the ZIPs next to Smiley.exe. On the first library launch Favorites gains **DinoEye Amber** (Amber Raptor) and **Red Iris Raptor**. No download is needed. Choose Apply and review the trust prompt to play. Move the pointer to narrow the pupil or click for a shockwave.
 
@@ -18,8 +18,8 @@ Matching, verified copies keep their names and settings; previously unstarred co
 
 ## Install and play
 
-1. Exit any older Smiley host first. Run the standalone **SmileySetup.exe** or extract all of Smiley-win64.zip and run the setup inside it. The unsigned per-user installer puts the app under `%LOCALAPPDATA%\Programs\Smiley\0.4.1` and creates a permanent launcher. Existing recognized Smiley shortcuts migrate to the permanent path. Portable and installed copies share the same user data by default. For portable use, run **Smiley.exe** in the extracted folder. Keep the other files beside it.
-2. Open **Smiley** from Start. The first normal library launch of this release displays local patch notes; choose Dismiss (or Esc) to continue. Smiley remembers dismissal for this version. With no existing Smiley data folder, Setup or first GUI launch checks for a Stillwater library, stages a copy, verifies each package and commits the copy only if the destination is still absent. Both versions use their own data. An existing Smiley folder is always retained. Close the older host before playing here so only one engine receives input.
+1. Exit any older Smiley host first. Run the standalone **SmileySetup.exe** or extract all of Smiley-win64.zip and run the setup inside it. The unsigned per-user installer puts the app under `%LOCALAPPDATA%\Programs\Smiley\0.4.2` and creates a permanent launcher. Existing recognized Smiley shortcuts migrate to the permanent path. Portable and installed copies share the same user data by default. For portable use, run **Smiley.exe** in the extracted folder. Keep the other files beside it.
+2. Open **Smiley** from Start. The first normal library launch of this release displays local patch notes; choose Dismiss (or Esc) to continue. If an import or recovery report needs attention, it is shown first. Smiley remembers dismissal for this version. With no existing Smiley data folder, Setup or first GUI launch checks for a Stillwater library, stages a copy, verifies each package and commits the copy only if the destination is still absent. Both versions use their own data. An existing Smiley folder is always retained. Close the older host before playing here so only one engine receives input.
 3. To add content, use **Import Lively library**, **Add folder** or **Add file**. You can also drop files onto the library. Review the preview, then choose **Copy to library**. Import keeps source files in place and launches nothing. Use **Diagnostics** for the latest report.
 4. Select a card and display, then choose **Apply wallpaper**. Check the full path, arguments and fingerprint before trusting a web or native package. Native programs run with your user permissions. Only approve sources you trust. Files are checked again on launch.
 5. Select **Customize** for a wallpaper that exposes controls. Changes save automatically for that package. Active players receive them immediately. Use **Reset to defaults** to apply the packaged defaults. Buttons send one-time actions while playing. Video Brightness and Saturation range from 0 to 200%. Both start at 100%. Video speed and volume depend on what Windows detects after first playback. Reopen Customize to see the detected capabilities.
@@ -42,6 +42,10 @@ Select the card and choose **Delete…** above Pause and Resume. Check the title
 **Yes** permanently removes the Smiley import, its copied custom settings, Smiley overrides, detected video capabilities, browser profile, display name, favorite and trust entry. Original Lively files and source packages are left in place. Reimporting creates a fresh entry and can copy the source's own settings again.
 
 Removing a playing or paused wallpaper first stops its player. The host stays available in the tray. Choose **Apply wallpaper** to start another card. Removing a different wallpaper keeps the current player. If Windows holds files open, close the application using them and retry. When upgrading from a prior version, exit the older tray host before using the new library.
+
+If an imported package’s manifest or entry point becomes unreadable, the library shows a **Damaged import** card instead of hiding it. Playback and customization are unavailable for that card. Open **Diagnostics** for the full ID and the error, then select the damaged card in **All** and choose **Delete.** only if you want to remove the imported copy. You can then import the unchanged original again. Damaged copies are not overwritten or automatically deleted. The same explicit removal is available in the CLI as `smileyctl remove ID --confirm-remove-import`. Unsafe or locked paths still fail safely.
+
+If Smiley was interrupted during removal, the next normal library open checks for incomplete transactions once, before populating the grid. It restores a verified staged package and its identified data only into missing destinations, without selecting it or granting trust. For older unlabelled removal folders, only an intact package with a matching sidecar still in its original location is restored automatically. Exit the tray host first to allow recovery; view **Diagnostics** for the result, or run `smileyctl recover-removals --restore-safe`. Mismatched packages, ambiguous older numbered data, existing destinations, links, locked paths, and remnants of a committed deletion are retained for manual review instead of overwritten or purged.
 
 ## Settings
 
@@ -87,14 +91,14 @@ cargo fetch --locked
 .\Build.ps1 -Offline
 ```
 
-Build outputs are under `dist\0.4.1`. Integration scripts need local fixtures and an interactive Windows desktop. Build.ps1 runs formatting, Clippy, release library/host tests and manager/installer tests, builds the eight executables and packages the loader, icon, notices, checksums, documentation and source. The release archives contain only the two official Input Fix wallpaper packages. User profiles, traces and toolchain files are excluded. The original icon renderer is in assets/icon.rs. Windows resources use assets/Smiley.ico and assets/resources.rs.
+Build outputs are under `dist\0.4.2`. Integration scripts need local fixtures and an interactive Windows desktop. Build.ps1 runs formatting, Clippy, release library/host tests and manager/installer tests, builds the eight executables and packages the loader, icon, notices, checksums, documentation and source. The release archives contain only the two official Input Fix wallpaper packages. User profiles, traces and toolchain files are excluded. The original icon renderer is in assets/icon.rs. Windows resources use assets/Smiley.ico and assets/resources.rs.
 
 
 ## Updating Smiley
 
-Installed copies check silently at startup and hourly while running. Manager and host share one check timestamp and lock. A silent check can download an eligible official installer and verify its length and SHA-256 in the background. Stable builds accept stable releases and use GitHub's stable-release endpoint rather than relying on a short list that can be filled by prereleases. Release candidates also accept newer RCs. RC7 users can move to v0.4.1 through the existing updater or install it manually after exiting the host.
+Installed copies check silently at startup and hourly while running. Manager and host share one check timestamp and lock. A silent check can download an eligible official installer and verify its length and SHA-256 in the background. Stable builds accept stable releases and use GitHub's stable-release endpoint rather than relying on a short list that can be filled by prereleases. Release candidates also accept newer RCs. RC7 users can move to v0.4.2 through the existing updater or install it manually after exiting the host.
 
-Automatic installation occurs only on a normal launch after the manager and host have both exited. Closing just the library leaves the host running. Smiley requests current GitHub release metadata again for a pending installer. It allows 2.5 seconds for that confirmation. Slow or offline connections keep the current version active. Verified updates install in a separate folder. The existing permanent launchers and links remain in place. When updating from 0.4.1 or later, replacement roles must signal readiness before the active version pointer changes; a failed trial retains the old selection. Updates initiated by RC7 or earlier retain the older updater's guarantees until this version is installed. The first normal manager launch shows the new version's notes until dismissed. Automatic failures are recorded in update-error.txt in the data folder.
+Automatic installation occurs only on a normal launch after the manager and host have both exited. Closing just the library leaves the host running. Smiley requests current GitHub release metadata again for a pending installer. It allows 2.5 seconds for that confirmation. Slow or offline connections keep the current version active. Verified updates install in a separate folder. The existing permanent launchers and links remain in place. When updating from 0.4.1 or later, replacement roles must signal readiness before the active version pointer changes; a failed trial retains the old selection. Updates initiated by RC7 or earlier retain the older updater's guarantees until a version with readiness-based activation is installed. The first normal manager launch shows the new version's notes until dismissed. Automatic failures are recorded in update-error.txt in the data folder.
 
 You can still use **Check for updates** and confirm an immediate installation manually. That path deliberately shuts down playback and restores it after the update. Portable and isolated copies skip automatic updates. RC6 needs its existing manual upgrade once to receive the new behavior. HTTPS and checksums provide integrity checks. The installer is unsigned.
 

@@ -1,4 +1,4 @@
-param([string]$Release="$PSScriptRoot\dist\0.4.1",[Parameter(Mandatory)][string]$PreviousSetup,[string]$Fixture="$PSScriptRoot\lab\loop-test\middle.mp4")
+param([string]$Release="$PSScriptRoot\dist\0.4.2",[Parameter(Mandatory)][string]$PreviousSetup,[string]$Fixture="$PSScriptRoot\lab\loop-test\middle.mp4")
  $ErrorActionPreference="Stop"
 if((Get-FileHash $PreviousSetup).Hash -ne "9E34E8AAA0273925DB2D22A5E2A6EA1A747690FEA010E2F7CF06156E73152C6C"){throw "Expected RC7"}
 Add-Type -AssemblyName System.Drawing
@@ -80,11 +80,11 @@ function New-Lab {
  $script:root=(New-Item -ItemType Directory "$PSScriptRoot\lab\raptors-$([guid]::NewGuid())").FullName
  $env:SMILEY_HOME="$root\data"
  $script:program="$root\Install\Programs\Smiley"
- $script:Bin="$program\0.4.1"
+ $script:Bin="$program\0.4.2"
  $script:ctl="$Bin\smileyctl.exe"
  $script:data=$env:SMILEY_HOME
  New-Item -ItemType Directory $data|Out-Null
- foreach($v in '0.4.1-rc.7','0.4.1'){Set-Content "$data\release-notes-$v.seen" $v -NoNewline}
+ foreach($v in '0.4.1-rc.7','0.4.2'){Set-Content "$data\release-notes-$v.seen" $v -NoNewline}
  "Lab $root"
 }
 function Test-ImportWarning {
@@ -119,7 +119,7 @@ function Import-Fixture($src){
  $Matches[1]
 }
 $candidateSetup="$Release\SmileySetup.exe"
-if((Get-Item -LiteralPath $candidateSetup).VersionInfo.ProductVersion -cne '0.4.1'){throw 'Expected stable v0.4.1 installer'}
+if((Get-Item -LiteralPath $candidateSetup).VersionInfo.ProductVersion -cne '0.4.2'){throw 'Expected stable v0.4.2 installer'}
 $amber='bdaecf6a865e5984478694aa117e6486d805e93721d98a51dc5408e053377806'
 $red='3b83084b6b0ceb52e18c8e6379683e993661a8830236b2dfa8874b5c5b6607c6'
 try{
@@ -182,8 +182,8 @@ try{
  Test-Favorites 3
  if($p.Path -notlike '*0.4.1-rc.7\Smiley.exe'){throw "Rollback $($p.Path)"}
  Close-Grid
- Set-Content "$program\current-version.txt" '0.4.1' -NoNewline
- $Bin="$program\0.4.1"
+ Set-Content "$program\current-version.txt" '0.4.2' -NoNewline
+ $Bin="$program\0.4.2"
  Test-Favorites 3
  Close-Grid
  if(Compare-Object $before (Get-Preserved) -Property Path,Hash){throw 'Rollback changed data'}

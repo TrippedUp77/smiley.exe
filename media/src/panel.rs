@@ -394,6 +394,58 @@ impl Panel {
             }
         }
     }
+    fn refresh_merged_controls(&self, h: HWND, active: usize, before: &Value) {
+        // A different process may have saved another control since this panel
+        // opened. Reflect the merged snapshot without rebuilding the trackbar
+        // that the user is currently dragging.
+        for (i, key) in self.current() {
+            let id = FIRST + i;
+            let v = &self.sheet.values[key];
+            if id == active || before[key] == *v {
+                continue;
+            }
+            let window = child(h, id);
+            if window.is_null() {
+                continue;
+            }
+            let p = &self.sheet.fields[key];
+            unsafe {
+                if v.is_null() {
+                    EnableWindow(window, 0);
+                    continue;
+                }
+                match p["type"].as_str() {
+                    Some("slider") => {
+                        let (a, _, step) = range(p);
+                        SendMessageW(
+                            window,
+                            TBM_SETPOS,
+                            1,
+                            ((v.as_f64().unwrap_or(a) - a) / step).round() as _,
+                        );
+                    }
+                    Some("dropdown") => {
+                        sendto(h, id, CB_SETCURSEL, v.as_u64().unwrap_or_default() as _, 0);
+                    }
+                    Some("folderDropdown") => {
+                        if let Some(pos) = p["items"]
+                            .as_array()
+                            .and_then(|a| a.iter().position(|x| x == v))
+                        {
+                            sendto(h, id, CB_SETCURSEL, pos, 0);
+                        }
+                    }
+                    Some("textbox" | "checkbox" | "color") => title(h, id, &self.caption_for(key)),
+                    _ => {}
+                }
+                EnableWindow(
+                    window,
+                    limitation(key, &self.name, self.audio).is_none() as _,
+                );
+            }
+            refresh(window);
+        }
+    }
     pub fn change(&mut self, h: HWND, id: usize, screens: &[String]) -> Result<()> {
         unsafe {
             let key = self
@@ -483,7 +535,10 @@ impl Panel {
                 }
                 self.sheet.values[k] = value;
             } else {
-                self.sheet.set(k, value)?;
+                let before = self.sheet.values.clone();
+                let result = self.sheet.set(k, value);
+                self.refresh_merged_controls(h, id, &before);
+                result?;
             }
             if matches!(ty.as_str(), "checkbox" | "color") {
                 title(h, id, &self.caption_for(k));

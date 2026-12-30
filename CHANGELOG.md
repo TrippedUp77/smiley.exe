@@ -1,5 +1,15 @@
 # Smiley release notes
 
+## 0.4.2 (stable: library recovery and control reliability)
+
+- Favorites and display-name edits now merge the latest tag metadata. Unreadable or malformed metadata is left intact, and unknown fields are preserved.
+- Wallpaper preferences no longer overwrite unreadable preference files or replace unrelated changes from another editor. A healthy renderer retains its last accepted values during a transient read failure, with a bounded retry while recovery is needed.
+- Invalid optional Web controls no longer prevent an otherwise valid local wallpaper from playing. Smiley reports the unavailable controls through Diagnostics; no new wallpaper APIs or codecs are implied.
+- Damaged imports with missing or invalid manifests or entry points stay visible in the library and Diagnostics. Remove a damaged copy only after confirming its exact ID, then import the original again. Existing data is never silently overwritten.
+- Interrupted removals now retain a recovery record before files move. Startup can restore a verified incomplete removal into missing destinations without selecting or trusting it. Older ambiguous stages, collisions and remnants of committed deletions are retained for manual review. Exit the tray host first if recovery is deferred.
+- Critical Apply, update and tray/close notifications are retained while a native modal dialog temporarily owns the interface. Closing the manager waits for outstanding library work; an Exit request still requires confirmation.
+- These changes address reproduced metadata corruption, inaccessible packages, invalid Web controls, an interrupted removal and lost modal notifications. The recovery and retry paths are intentionally conservative. Bundled Raptor Favorites, the original trust policy, side-by-side readiness-based updates and normal idle behavior remain unchanged.
+
 ## 0.4.1 (stable: Raptor Favorites and reliability)
 
 - Amber Raptor (DinoEye Amber) and Red Iris Raptor are included in Favorites on first library launch. Both use the original Rust/DX12 Input Fix release. No download, auto-play or automatic trust grant.

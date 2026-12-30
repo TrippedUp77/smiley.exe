@@ -1,11 +1,62 @@
 use crate::{control::*, library::*};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::fs;
+use std::{fmt, fs, io, path::Path};
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 pub const CHANGE: usize = 7;
 pub const CHANGED: u32 = WM_APP + 66;
+
+// The editor must never manufacture an empty object from an unreadable file.
+// Playback can identify this particular error and retain its last valid state.
+#[derive(Debug)]
+struct PreferencesUnavailable;
+impl fmt::Display for PreferencesUnavailable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Wallpaper preferences unavailable; saved values preserved")
+    }
+}
+impl std::error::Error for PreferencesUnavailable {}
+
+/// Separately identify unusable optional Web controls. A valid wallpaper can
+/// render without them; a renderer must not treat this as a playback failure.
+#[derive(Debug)]
+pub struct ControlsUnavailable;
+impl fmt::Display for ControlsUnavailable {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Optional wallpaper controls unavailable")
+    }
+}
+impl std::error::Error for ControlsUnavailable {}
+
+fn web_controls(item: &Item) -> Result<Value> {
+    (|| -> Result<Value> {
+        let fields: Value = read_json(&item.base.join("LivelyProperties.json"))?;
+        let props = fields.as_object().context("Expected a property object")?;
+        ensure!(props.len() <= 512, "Too many controls");
+        Ok(fields)
+    })()
+    .context(ControlsUnavailable)
+}
+
+fn optional_object(path: &Path) -> Result<Value> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Value::Null),
+        Err(e) => Err(e.into()),
+        Ok(_) => {
+            let value: Value = read_json(path)?;
+            ensure!(
+                value.is_object(),
+                "Expected a JSON object in {}",
+                path.display()
+            );
+            Ok(value)
+        }
+    }
+}
+fn local_preferences(id: &str) -> Result<Value> {
+    optional_object(&home().join(format!("prefs-{id}.json"))).context(PreferencesUnavailable)
+}
 #[derive(Clone, Default, Debug)]
 pub struct Sheet {
     pub id: String,
@@ -52,8 +103,14 @@ fn valid(p: &Value, v: &Value) -> bool {
         _ => false,
     }
 }
-fn video(id: &str) -> Value {
-    let cap = read_json::<Value>(&home().join(format!("media-{id}.json"))).unwrap_or_default();
+fn video(id: &str, provisional: bool) -> Result<Value> {
+    let cap =
+        optional_object(&home().join(format!("media-{id}.json"))).context(PreferencesUnavailable);
+    let cap = if provisional {
+        cap.unwrap_or_default()
+    } else {
+        cap?
+    };
     let mut fields = json!({
     "brightness":{"text":"Brightness (%)","type":"slider","min":0,"max":200,"step":1,"value":100},
     "saturation":{"text":"Saturation (%)","type":"slider","min":0,"max":200,"step":1,"value":100},
@@ -74,14 +131,16 @@ fn video(id: &str) -> Value {
         fields["info"] =
             json!({"type":"label","value":"Play once to detect audio and rate support."});
     }
-    fields
+    Ok(fields)
 }
 impl Sheet {
     pub fn load(item: &Item) -> Result<Self> {
+        Self::from_local(item, &local_preferences(&item.id)?, false)
+    }
+    fn from_local(item: &Item, local: &Value, provisional: bool) -> Result<Self> {
         let mut fields = match item.backend() {
-            "Video" => video(&item.id),
-            "Web" => read_json::<Value>(&item.base.join("LivelyProperties.json"))
-                .context("No readable wallpaper controls")?,
+            "Video" => video(&item.id, provisional)?,
+            "Web" => web_controls(item)?,
             _ => anyhow::bail!("This player exposes no customization interface"),
         };
         let props = fields
@@ -139,8 +198,6 @@ impl Sheet {
             .join(index.to_string())
             .join("LivelyProperties.json");
         let saved = read_json::<Value>(&custom).unwrap_or_default();
-        let local =
-            read_json::<Value>(&home().join(format!("prefs-{}.json", item.id))).unwrap_or_default();
         let mut values = json!({});
         for (k, p) in props.iter() {
             if let Some(v) = [&local[k], &saved[k]["value"], &p["value"]]
@@ -169,14 +226,17 @@ impl Sheet {
         values
     }
     pub fn set(&mut self, key: &str, v: Value) -> Result<()> {
-        let p = &self.fields[key];
-        ensure!(valid(p, &v), "Invalid value for {key}");
-        let previous = std::mem::replace(&mut self.values[key], v);
-        if let Err(e) = self.commit(0) {
-            self.values[key] = previous;
-            return Err(e);
-        }
-        Ok(())
+        self.edit(|next, raw| {
+            // Validate against the current controls, not an earlier panel or
+            // temporarily absent capability file.
+            ensure!(
+                valid(&next.fields[key], &v),
+                "Unavailable or invalid value for {key}"
+            );
+            raw.insert(key.to_owned(), v.clone());
+            next.values[key] = v;
+            Ok(())
+        })
     }
     pub fn press(&self, key: &str) -> Result<()> {
         ensure!(self.fields[key]["type"] == "button", "Unknown action");
@@ -207,20 +267,72 @@ impl Sheet {
         }
         Ok(())
     }
-    fn commit(&self, action: usize) -> Result<()> {
-        save(
-            &format!("prefs-{}.json", self.id),
-            &serde_json::to_vec_pretty(&self.values)?,
-        )?;
-        self.signal(action)
+    fn edit(
+        &mut self,
+        change: impl FnOnce(&mut Sheet, &mut serde_json::Map<String, Value>) -> Result<()>,
+    ) -> Result<()> {
+        // Share the same guard as CLI selection, import and removal. Read,
+        // merge and write under one guard so two editor snapshots cannot
+        // replace one another's unrelated values or resurrect deleted items.
+        let _guard = LibraryEdit::begin()?;
+        let item = Item::load(&self.id)?;
+        let local = local_preferences(&item.id)?;
+        let mut next = Self::from_local(&item, &local, false)?;
+        let mut raw = local.as_object().cloned().unwrap_or_default();
+        change(&mut next, &mut raw)?;
+        let bytes = serde_json::to_vec_pretty(&raw)?;
+        ensure!(bytes.len() <= 2_097_152, "Preferences would exceed 2 MiB");
+        save(&format!("prefs-{}.json", self.id), &bytes)?;
+        // Persisted state is authoritative, even when notifying an exiting
+        // host fails. Leave the displayed field schema alone until reopen.
+        self.values = next.values;
+        self.signal(0)
+            .context("Preferences saved; could not notify the player")
     }
     pub fn reset(&mut self) -> Result<()> {
-        for (k, p) in self.fields.as_object().unwrap() {
-            if valid(p, &p["value"]) {
-                self.values[k] = p["value"].clone()
+        self.edit(|next, raw| {
+            for (k, p) in next.fields.as_object().unwrap() {
+                if valid(p, &p["value"]) {
+                    raw.insert(k.clone(), p["value"].clone());
+                    next.values[k] = p["value"].clone();
+                }
             }
-        }
-        self.commit(0)
+            Ok(())
+        })
+    }
+}
+
+/// Renderers retain their prior effective preferences across a transient read
+/// failure. If the very first read fails, use non-persisted provisional values
+/// only until a valid snapshot becomes available. No polling while healthy.
+#[derive(Default)]
+pub struct PlaybackPrefs {
+    current: Option<Sheet>,
+    retry_ms: u32,
+}
+impl PlaybackPrefs {
+    pub fn has_snapshot(&self) -> bool {
+        self.current.is_some()
+    }
+    pub fn refresh(&mut self, item: &Item) -> Result<(&Sheet, Option<u32>)> {
+        let retry = match Sheet::load(item) {
+            Ok(sheet) => {
+                self.current = Some(sheet);
+                self.retry_ms = 0;
+                None
+            }
+            Err(e) if e.is::<PreferencesUnavailable>() => {
+                if self.current.is_none() {
+                    let local = local_preferences(&item.id).unwrap_or_default();
+                    self.current = Some(Sheet::from_local(item, &local, true)?);
+                }
+                let delay = self.retry_ms.max(250);
+                self.retry_ms = (delay * 2).min(30_000);
+                Some(delay)
+            }
+            Err(e) => return Err(e),
+        };
+        Ok((self.current.as_ref().unwrap(), retry))
     }
 }
 #[cfg(test)]

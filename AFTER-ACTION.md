@@ -1,5 +1,13 @@
 # Validation history
 
+## 0.4.2 reliability scope
+
+Isolated reproductions against the released 0.4.1 baseline identified loss of favorite/name metadata, stale or unreadable wallpaper preferences being overwritten, malformed optional Web controls stopping playback, a missing manifest field making an import inaccessible, a package stranded in an interrupted removal folder, and critical notifications being lost during a native modal dialog. The 0.4.2 changes target those failure paths.
+
+The source includes isolated regressions for metadata merging and read errors, optional control handling, damaged-import visibility and explicit removal/reimport, conservative interrupted-removal recovery, retained modal payloads and pending close/Exit ordering. Journal validation, sidecar collision handling, pending-only renderer retry and playback trust preservation are defensive extensions of those fixes. They do not imply that every possible crash, file-system race, driver, external package or Win32 modal sequence has been tested.
+
+The initial integrated repair build passed independent CLI and paired Web playback checks in an isolated lab. Normal build and packaged integration checks for the final 0.4.2 candidate are separate release gates. The historical benchmark, hardware coverage, multi-monitor, sleep/wake and extended-soak results below are not new 0.4.2 measurements.
+
 ## 0.4.1 stable scope
 
 The stable package uses the hardening changes reviewed after RC7. The release checks cover the versioned Windows resources and archive checksums, bundled starter import and retry, setting preservation and host recovery unit cases, stable-release selection, atomic launcher publication, and the isolated packaged startup handoff. Test scripts are provided with the source. The original RC7 results below are historical; the [benchmark measurements](BENCHMARK.md) have not been repeated for stable 0.4.1. Physical hardware, sleep/wake, sign-in, multi-monitor compatibility and extended desktop soak are distinct from these checks.

@@ -2,7 +2,8 @@
 use anyhow::{Context, Result, ensure};
 use smiley::{art::*, control::*, desktop::*, library::*};
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
+    collections::VecDeque,
     fs,
     path::PathBuf,
     ptr::{null, null_mut},
@@ -175,6 +176,7 @@ struct Library {
     exit_pending: bool,
     committing: bool,
     removing: Option<usize>,
+    recovery_report: String,
     report: bool,
     patch_notes: bool,
     panel: Option<Panel>,
@@ -185,14 +187,231 @@ struct Library {
     staged_update: Option<updates::Staged>,
     pending_update: Option<updates::Pending>,
 }
-thread_local! {static UI:RefCell<Library>=RefCell::new(Library::default());}
-fn ui(f: impl FnOnce(&mut Library)) {
-    UI.with(|u| {
-        if let Ok(mut x) = u.try_borrow_mut() {
-            f(&mut x)
-        }
-    })
+// Only scalar, one-shot manager notifications are retained. Paint, timer,
+// control and pointer-bearing Win32 messages keep their original handling.
+const APPLY_DONE: u32 = WM_APP + 80;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct UiEvent {
+    h: HWND,
+    message: u32,
+    a: usize,
+    b: isize,
 }
+fn retained_message(message: u32) -> bool {
+    matches!(
+        message,
+        APPLY_DONE
+            | CONFIRM_EXIT
+            | REFRESH_STATUS
+            | APPLIED
+            | updates::CACHE_CHANGED
+            | UPDATE_DONE
+            | DONE
+            | WM_CLOSE
+    )
+}
+thread_local! {
+    static UI: RefCell<Library> = RefCell::new(Library::default());
+    static WAITING_UI: RefCell<VecDeque<UiEvent>> = const { RefCell::new(VecDeque::new()) };
+    static DRAINING_UI: Cell<bool> = const { Cell::new(false) };
+}
+fn retain_event(waiting: &RefCell<VecDeque<UiEvent>>, event: UiEvent) {
+    let mut waiting = waiting.borrow_mut();
+    // Each worker has at most one completion in flight. Duplicate notices
+    // with identical payloads (including an Apply acknowledgement token) are
+    // idempotent; keep a single copy while a modal loop owns the UI.
+    if !waiting.contains(&event) {
+        waiting.push_back(event);
+    }
+}
+fn with_ui_event<T, R>(
+    state: &RefCell<T>,
+    waiting: &RefCell<VecDeque<UiEvent>>,
+    event: UiEvent,
+    handle: impl FnOnce(&mut T, UiEvent) -> R,
+) -> Option<R> {
+    if let Ok(mut state) = state.try_borrow_mut() {
+        Some(handle(&mut state, event))
+    } else {
+        retain_event(waiting, event);
+        None
+    }
+}
+fn ui(f: impl FnOnce(&mut Library)) {
+    let handled = UI.with(|u| {
+        if let Ok(mut x) = u.try_borrow_mut() {
+            f(&mut x);
+            true
+        } else {
+            false
+        }
+    });
+    // The RefCell borrow is gone, so buffered notifications may now run.
+    if handled {
+        drain_ui_events();
+    }
+}
+fn receive_ui_event(event: UiEvent) {
+    if run_ui_event(event) {
+        drain_ui_events();
+    }
+}
+fn run_ui_event(event: UiEvent) -> bool {
+    let Some(close) = UI.with(|state| {
+        WAITING_UI.with(|waiting| with_ui_event(state, waiting, event, dispatch_ui_event))
+    }) else {
+        return false;
+    };
+    // DestroyWindow can synchronously dispatch more messages. Do this only
+    // after releasing the Library borrow.
+    if close {
+        unsafe { DestroyWindow(event.h) };
+    }
+    true
+}
+fn drain_ui_events() {
+    DRAINING_UI.with(|draining| {
+        if draining.replace(true) {
+            return;
+        }
+        // Native modal loops can receive events reentrantly while a handler
+        // runs; those events append to this FIFO. Never repost them into the
+        // modal loop, nor recurse into another drain.
+        while let Some(event) = WAITING_UI.with(|waiting| waiting.borrow_mut().pop_front()) {
+            if unsafe { IsWindow(event.h) } != 0 && !run_ui_event(event) {
+                break;
+            }
+        }
+        draining.set(false);
+    });
+}
+fn finish_window_request(u: &mut Library, h: HWND) {
+    if let Some(message) = u.take_pending_window_request() {
+        WAITING_UI.with(|waiting| {
+            retain_event(
+                waiting,
+                UiEvent {
+                    h,
+                    message,
+                    a: 0,
+                    b: 0,
+                },
+            );
+        });
+    }
+}
+impl Library {
+    fn request_close(&mut self) -> bool {
+        if self.rx.is_some() || self.checking.is_some() {
+            self.close_pending = true;
+            false
+        } else {
+            true
+        }
+    }
+    fn take_pending_window_request(&mut self) -> Option<u32> {
+        if std::mem::take(&mut self.exit_pending) {
+            self.close_pending = false;
+            Some(CONFIRM_EXIT)
+        } else if std::mem::take(&mut self.close_pending) {
+            Some(WM_CLOSE)
+        } else {
+            None
+        }
+    }
+}
+fn dispatch_ui_event(u: &mut Library, event: UiEvent) -> bool {
+    let UiEvent { h, message, a, b } = event;
+    unsafe {
+        match message {
+            APPLY_DONE => {
+                let result = (|| -> Result<()> {
+                    let (previous, c) = u
+                        .checking
+                        .take()
+                        .context("Verification cancelled")?
+                        .recv()??;
+                    let fresh = (std::time::UNIX_EPOCH.elapsed()?.as_nanos() as isize) | 1;
+                    let token = apply_token(&previous, &c, !host().is_null(), u.fx.request, fresh);
+                    apply_confirmed(token)?;
+                    u.displays(h);
+                    u.display_policy(h);
+                    u.fx.request = token;
+                    u.grid.active = c.selected;
+                    u.grid.status = "Starting.".into();
+                    Ok(())
+                })();
+                if let Err(e) = result {
+                    u.read_status(h);
+                    alert(h, &format!("{e:#}"))
+                }
+                finish_window_request(u, h);
+                u.available(h);
+                refresh(h);
+                refresh(child(h, LIST));
+                SetTimer(h, 1, 1300, None);
+            }
+            CONFIRM_EXIT => {
+                if u.dialog >= 2 {
+                    return false;
+                }
+                if u.rx.is_some() || u.checking.is_some() {
+                    u.exit_pending = true;
+                    return false;
+                }
+                if u.dialog == 1 {
+                    let _ = u.command(h, CANCEL);
+                }
+                if u.panel.is_some() {
+                    let _ = u.command(h, BACK);
+                }
+                if u.patch_notes {
+                    let _ = u.close_patch_notes(h, false);
+                } else if u.report {
+                    let _ = u.command(h, 30);
+                }
+                let _ = u.command(h, 27);
+            }
+            REFRESH_STATUS => {
+                u.read_status(h);
+                u.available(h);
+            }
+            APPLIED => {
+                if consume_applied(&mut u.fx.request, b, a) {
+                    u.read_status(h);
+                    // An accepted selection can also be deferred by the host.
+                    if !u.report && u.dialog == 0 && u.panel.is_none() {
+                        u.effect(h, 2)
+                    }
+                }
+            }
+            updates::CACHE_CHANGED => {
+                if u.update_job.is_none() && u.staged_update.is_none() && u.pending_update.is_none()
+                {
+                    u.update_release = updates::cached();
+                    u.update_button(h);
+                }
+            }
+            UPDATE_DONE => u.finish_update_job(h),
+            DONE => {
+                if let Err(e) = u.done(h) {
+                    alert(h, &format!("{e:#}"))
+                }
+                finish_window_request(u, h);
+            }
+            WM_CLOSE => {
+                let close = u.request_close();
+                if !close {
+                    title(h, REPORT, "Finishing the current operation before closing.");
+                }
+                return close;
+            }
+            _ => unreachable!("only scalar retained messages reach this handler"),
+        }
+    }
+    false
+}
+
 fn scale(n: i32, d: i32) -> i32 {
     (n * d + 48) / 96
 }
@@ -676,11 +895,14 @@ impl Library {
             );
             EnableWindow(
                 child(h, 23),
-                item.is_some_and(|v| v.backend() != "Archive") as _,
+                item.is_some_and(|v| !matches!(v.backend(), "Archive" | "Damaged")) as _,
             );
             EnableWindow(child(h, REMOVE), (item.is_some() && self.rx.is_none()) as _);
             for id in [STAR, RENAME] {
-                EnableWindow(child(h, id), item.is_some() as _);
+                EnableWindow(
+                    child(h, id),
+                    item.is_some_and(|v| v.damage().is_none()) as _,
+                );
             }
             title(
                 h,
@@ -832,6 +1054,13 @@ impl Library {
             item.backend(),
             &id[..12]
         );
+        let question = if let Some(reason) = item.damage() {
+            format!(
+                "{question}\n\nDamaged import: {id}\n{reason}\nAfter removal, you can import the original package again."
+            )
+        } else {
+            question
+        };
         if !ask(h, &question) {
             return Ok(());
         }
@@ -894,6 +1123,10 @@ impl Library {
             .entries
             .get(self.selected)
             .context("Choose or import a wallpaper first")?;
+        ensure!(
+            item.damage().is_none(),
+            "Damaged import cannot play. See Diagnostics or remove it first."
+        );
         let current = Config::load()?;
         let grant = item.requires_trust() && !current.trusted.contains(&item.id);
         if grant {
@@ -930,7 +1163,7 @@ impl Library {
         thread::spawn(move || {
             let _ = tx.send(edit.commit());
             unsafe {
-                PostMessageW(hwnd as _, WM_APP + 80, 0, 0);
+                PostMessageW(hwnd as _, APPLY_DONE, 0, 0);
             }
         });
         Ok(())
@@ -1127,18 +1360,39 @@ Your current installation has not changed."
             25 => send(RESUME)?,
             26 => {
                 self.preview.clear();
+                // Refresh on explicit Diagnostics, not an idle health scanner.
+                self.populate(h);
+                let mut damage = String::new();
+                for item in &self.entries {
+                    if let Some(reason) = item.damage() {
+                        damage += &format!("\n{}\n{reason}\n", item.id);
+                    }
+                }
+                if !damage.is_empty() {
+                    damage = format!(
+                        "\nDamaged imports (not playable). Use All, select the damaged card, then Delete after reviewing the confirmation. Reimport the original to restore it.\n{damage}"
+                    );
+                }
+                let recovery = if self.recovery_report.is_empty() {
+                    String::new()
+                } else {
+                    format!("\nInterrupted removal recovery\n{}\n", self.recovery_report)
+                };
                 self.mode(h, true);
                 title(
                     h,
                     REPORT,
                     &format!(
-                          "{}\n\n{}\nData folder   {}\n{}\nLast import\n{}",
+                          "{}\n\n{}\nData folder   {}\n{}{}{damage}{recovery}\nLast import\n{}",
                         fs::read_to_string(home().join("status.txt")).unwrap_or_default(),
                         describe(),
                         home().display(),
                           fs::read_to_string(home().join("video-error.txt"))
                               .map(|error| format!("\nLast recorded video error (may be from an earlier session)\n{error}\n"))
                               .unwrap_or_default(),
+                        fs::read_to_string(home().join("web-error.txt"))
+                            .map(|error| format!("\nLast recorded Web issue (may be from an earlier session)\n{error}\n"))
+                            .unwrap_or_default(),
                         fs::read_to_string(home().join("migration.txt")).unwrap_or_default()
                     )
                     .replace('\n', "\r\n"),
@@ -1219,80 +1473,12 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
                     scale(84, GetDpiForWindow(h) as i32).min(255) as u32;
                 1
             }
-            x if x == WM_APP + 80 => {
-                ui(|u| {
-                    let result = (|| -> Result<()> {
-                        let (previous, c) = u
-                            .checking
-                            .take()
-                            .context("Verification cancelled")?
-                            .recv()??;
-                        let fresh = (std::time::UNIX_EPOCH.elapsed()?.as_nanos() as isize) | 1;
-                        let token =
-                            apply_token(&previous, &c, !host().is_null(), u.fx.request, fresh);
-                        apply_confirmed(token)?;
-                        u.displays(h);
-                        u.display_policy(h);
-                        u.fx.request = token;
-                        u.grid.active = c.selected;
-                        u.grid.status = "Starting…".into();
-                        Ok(())
-                    })();
-                    if let Err(e) = result {
-                        u.read_status(h);
-                        alert(h, &format!("{e:#}"))
-                    }
-                    if std::mem::take(&mut u.exit_pending) {
-                        PostMessageW(h, CONFIRM_EXIT, 0, 0);
-                    }
-                    u.available(h);
-                    refresh(h);
-                    refresh(child(h, LIST));
-                    SetTimer(h, 1, 1300, None);
-                });
-                0
-            }
-            CONFIRM_EXIT => {
-                ui(|u| {
-                    if u.dialog >= 2 {
-                        return;
-                    }
-                    if u.rx.is_some() || u.checking.is_some() {
-                        u.exit_pending = true;
-                        return;
-                    }
-                    if u.dialog == 1 {
-                        let _ = u.command(h, CANCEL);
-                    }
-                    if u.panel.is_some() {
-                        let _ = u.command(h, BACK);
-                    }
-                    if u.patch_notes {
-                        let _ = u.close_patch_notes(h, false);
-                    } else if u.report {
-                        let _ = u.command(h, 30);
-                    }
-                    let _ = u.command(h, 27);
-                });
-                0
-            }
-            REFRESH_STATUS => {
-                ui(|u| {
-                    u.read_status(h);
-                    u.available(h);
-                });
-                0
-            }
-            APPLIED => {
-                ui(|u| {
-                    if consume_applied(&mut u.fx.request, b, a) {
-                        u.read_status(h);
-                        // The host confirms the selection, including a validated
-                        // deferred apply. Status-file timing is not an animation gate.
-                        if !u.report && u.dialog == 0 && u.panel.is_none() {
-                            u.effect(h, 2)
-                        }
-                    }
+            x if retained_message(x) => {
+                receive_ui_event(UiEvent {
+                    h,
+                    message: x,
+                    a,
+                    b,
                 });
                 0
             }
@@ -1420,36 +1606,6 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
                 }
                 0
             }
-            updates::CACHE_CHANGED => {
-                ui(|u| {
-                    if u.update_job.is_none()
-                        && u.staged_update.is_none()
-                        && u.pending_update.is_none()
-                    {
-                        u.update_release = updates::cached();
-                        u.update_button(h);
-                    }
-                });
-                0
-            }
-            UPDATE_DONE => {
-                ui(|u| u.finish_update_job(h));
-                0
-            }
-            DONE => {
-                ui(|u| {
-                    if let Err(e) = u.done(h) {
-                        alert(h, &format!("{e:#}"))
-                    }
-                    if std::mem::take(&mut u.exit_pending) {
-                        u.close_pending = false;
-                        PostMessageW(h, CONFIRM_EXIT, 0, 0);
-                    } else if std::mem::take(&mut u.close_pending) {
-                        PostMessageW(h, WM_CLOSE, 0, 0);
-                    }
-                });
-                0
-            }
             x if x == WM_APP + 19 => {
                 if b != 0 && child(h, a) != b as HWND {
                     return 0;
@@ -1481,20 +1637,6 @@ unsafe extern "system" fn proc(h: HWND, m: u32, a: usize, b: isize) -> isize {
                 }
                 DragFinish(a as _);
                 ui(|u| u.start(h, paths, false));
-                0
-            }
-            WM_CLOSE => {
-                let mut close = false;
-                ui(|u| {
-                    close = u.rx.is_none();
-                    if !close {
-                        u.close_pending = true;
-                        title(h, REPORT, "Finishing the current operation before closing…");
-                    }
-                });
-                if close {
-                    DestroyWindow(h);
-                }
                 0
             }
             WM_DESTROY => {
@@ -1592,6 +1734,15 @@ fn main() -> Result<()> {
         ensure!(!h.is_null(), "Cannot open library");
         // The HWND now exists: an Exit request during import stays in its Win32
         // queue until the library is populated and the normal message loop runs.
+        // Restore only validated incomplete removal transactions before
+        // registering starters or populating the library. Exit-only launches
+        // deliberately leave recovery for the next normal manager open.
+        let recovery_report = if confirm {
+            String::new()
+        } else {
+            recover_interrupted_removals()
+                .unwrap_or_else(|e| format!("Interrupted removal recovery deferred: {e:#}"))
+        };
         let seed_error = if confirm { None } else { seed_raptors().err() };
         SendMessageW(
             h,
@@ -1629,18 +1780,18 @@ fn main() -> Result<()> {
             PostMessageW(h, CONFIRM_EXIT, 0, 0);
         } else {
             ui(|u| {
+                u.recovery_report = recovery_report;
+                let mut startup_report = u.recovery_report.clone();
                 if let Some(e) = &seed_error {
+                    startup_report += &format!(
+                        "\nBundled Favorites could not finish importing. Reopen the library to retry.\n{e:#}"
+                    );
+                }
+                if !startup_report.is_empty() {
                     // A modal popup before the message loop can strand a tray
                     // request. Show a dismissible report in the actual manager.
                     u.mode(h, true);
-                    title(
-                        h,
-                        REPORT,
-                        &format!(
-                            "Bundled Favorites could not finish importing. Reopen the library to retry.\n{e:#}"
-                        )
-                        .replace('\n', "\r\n"),
-                    );
+                    title(h, REPORT, &startup_report.replace('\n', "\r\n"));
                 } else if !u.show_patch_notes(h) {
                     u.effect(h, 1);
                 }
@@ -1758,13 +1909,15 @@ mod release_note_tests {
     #[test]
     fn current_release_notes_are_bundled_and_scoped() {
         let notes = release_notes(CHANGELOG, VERSION).expect("Missing current release notes");
-        assert!(notes.contains("Amber Raptor"));
-        assert!(notes.contains("Red Iris Raptor"));
         assert!(notes.contains("Favorites"));
+        assert!(notes.contains("preferences"));
+        assert!(notes.contains("optional Web controls"));
+        assert!(notes.contains("Damaged imports"));
+        assert!(notes.contains("Interrupted removals"));
+        assert!(notes.contains("modal"));
         assert!(notes.contains("readiness"));
-        assert!(notes.contains("settings"));
-        assert!(notes.contains("stable"));
-        assert_eq!(VERSION, "0.4.1");
+        assert_eq!(VERSION, "0.4.2");
+        assert!(!notes.contains("Amber Raptor (DinoEye Amber)"));
         assert!(!notes.contains("silently download eligible releases"));
     }
 
@@ -1893,5 +2046,95 @@ mod apply_animation_tests {
             assert!(!consume_applied(&mut request, 11, outcome));
             assert!(!consume_applied(&mut request, 0, outcome));
         }
+    }
+}
+
+#[cfg(test)]
+mod retained_ui_tests {
+    use super::*;
+
+    fn event(message: u32, a: usize, b: isize) -> UiEvent {
+        // Tests only exercise the queue, never Win32 or the desktop.
+        UiEvent {
+            h: 1usize as HWND,
+            message,
+            a,
+            b,
+        }
+    }
+
+    #[test]
+    fn modal_borrow_retains_critical_payloads_in_order() {
+        let state = RefCell::new(Vec::new());
+        let waiting = RefCell::new(VecDeque::new());
+        let events = [
+            event(CONFIRM_EXIT, 0, 0),
+            event(DONE, 0, 0),
+            event(APPLY_DONE, 0, 0),
+            event(APPLIED, APPLIED_DEFERRED, 189),
+            event(UPDATE_DONE, 0, 0),
+            event(REFRESH_STATUS, 0, 0),
+            event(updates::CACHE_CHANGED, 0, 0),
+            event(WM_CLOSE, 0, 0),
+        ];
+        let borrowed = state.borrow_mut();
+        for event in events {
+            assert!(retained_message(event.message));
+            assert!(with_ui_event(&state, &waiting, event, |s, e| s.push(e)).is_none());
+        }
+        // A redundant acknowledgement with identical payload is idempotent.
+        assert!(with_ui_event(&state, &waiting, events[3], |s, e| s.push(e)).is_none());
+        assert!(borrowed.is_empty());
+        assert_eq!(waiting.borrow().len(), events.len());
+        drop(borrowed);
+        for expected in events {
+            let queued = waiting.borrow_mut().pop_front().unwrap();
+            assert_eq!(queued, expected);
+            with_ui_event(&state, &waiting, queued, |s, e| s.push(e)).unwrap();
+        }
+        assert_eq!(state.into_inner(), events);
+        assert!(waiting.borrow().is_empty());
+        for excluded in [WM_PAINT, WM_COMMAND, WM_DROPFILES, WM_TIMER, WM_DPICHANGED] {
+            assert!(!retained_message(excluded));
+        }
+    }
+
+    #[test]
+    fn nested_modal_appends_events_without_reentering_handler() {
+        let state = RefCell::new(Vec::new());
+        let waiting = RefCell::new(VecDeque::new());
+        let first = event(DONE, 0, 0);
+        let second = event(APPLIED, APPLIED_PLAYING, 41);
+        with_ui_event(&state, &waiting, first, |s, e| {
+            s.push(e);
+            assert!(with_ui_event(&state, &waiting, second, |s, e| s.push(e)).is_none());
+            assert_eq!(*s, [first]);
+        })
+        .unwrap();
+        let queued = waiting.borrow_mut().pop_front().unwrap();
+        with_ui_event(&state, &waiting, queued, |s, e| s.push(e)).unwrap();
+        assert_eq!(state.into_inner(), [first, second]);
+        assert!(waiting.borrow().is_empty());
+    }
+
+    #[test]
+    fn close_waits_for_apply_and_exit_has_priority() {
+        let mut u = Library::default();
+        let (_tx, rx) = channel();
+        u.checking = Some(rx);
+        assert!(!u.request_close());
+        assert!(u.close_pending);
+        u.checking.take();
+        assert_eq!(u.take_pending_window_request(), Some(WM_CLOSE));
+        assert_eq!(u.take_pending_window_request(), None);
+        assert!(u.request_close());
+
+        let (_tx, rx) = channel();
+        u.rx = Some(rx);
+        assert!(!u.request_close());
+        u.exit_pending = true;
+        u.rx.take();
+        assert_eq!(u.take_pending_window_request(), Some(CONFIRM_EXIT));
+        assert_eq!(u.take_pending_window_request(), None);
     }
 }

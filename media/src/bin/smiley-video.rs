@@ -1,7 +1,7 @@
 use anyhow::{Context, Result, bail, ensure};
 use smiley::{
     library::*,
-    properties::{CHANGED, Sheet},
+    properties::{CHANGED, PlaybackPrefs},
 };
 use smiley_media::*;
 use windows::{
@@ -214,6 +214,7 @@ fn run() -> Result<()> {
         let mut notified = false;
         let mut visible = false;
         let mut ended = false;
+        let mut preferences = PlaybackPrefs::default();
         let result = pump(h, |msg| {
             match msg.message {
                 MEDIA => {
@@ -259,8 +260,12 @@ fn run() -> Result<()> {
                         _ => {}
                     }
                 }
-                UPDATE | CHANGED if ready => {
-                    let values = Sheet::load(&item)?.values;
+                UPDATE | CHANGED | WM_TIMER
+                    if ready && (msg.message != WM_TIMER || msg.wParam == PREFERENCES_RETRY) =>
+                {
+                    let (sheet, retry) = preferences.refresh(&item)?;
+                    preference_retry_timer(h, retry);
+                    let values = &sheet.values;
                     let looping = values["loop"] == true;
                     p.SetLoop(looping)?;
                     let volume = values["volume"].as_f64().unwrap_or(0.) / 100.;
@@ -275,7 +280,7 @@ fn run() -> Result<()> {
                     }
                     let scale = values["scaling"].as_i64().unwrap_or(0);
                     output.layout(&p, HWND(h), scale)?;
-                    output.adjust(&values)?;
+                    output.adjust(values)?;
                     let show = IsWindowVisible(h) != 0;
                     if !show {
                         KillTimer(h, 1);

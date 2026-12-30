@@ -1,5 +1,13 @@
 # smiley.exe compatibility
 
+## 0.4.2 stable: recovery boundaries
+
+- Windows 11 x64 remains the target. The bundled native wallpapers and playback/trust model are unchanged.
+- Unreadable per-wallpaper settings and tag metadata are preserved. Optional Web controls may be unavailable without blocking the page itself. Playback retries temporary preference read failures only while needed; the usual idle path is unchanged.
+- Structurally damaged imports are shown with their ID and error. Playback remains unavailable; explicit deletion and reimport of the original is the supported repair. Healthy packages still undergo the existing pre-launch digest verification.
+- Startup recovery restores verified incomplete removals only into missing locations with the tray host exited. It does not grant trust or select a recovered package. Ambiguous legacy numeric stages, mismatched packages, collisions and partially disposed committed removals require manual review.
+- Critical one-shot UI payloads are retained across a modal dialog; pointer-bearing messages and ordinary timer/paint traffic are not queued. No new rendering support, service, benchmark claim or general UI redesign is included.
+
 ## 0.4.1 stable: changes and boundaries
 
 - Windows 11 x64 remains the target. Both bundled Raptor wallpapers are the verified original native DX12 Input Fix ZIPs. Playback still requires user selection and approval.
