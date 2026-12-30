@@ -119,6 +119,28 @@ impl Thumbnail {
         let scale = (w as f64 / self.1 as f64).max(h as f64 / self.2 as f64);
         let sw = ((w as f64 / scale).round() as i32).max(1);
         let sh = ((h as f64 / scale).round() as i32).max(1);
+        self.blit(dc, x, y, w, h, (self.1 - sw) / 2, (self.2 - sh) / 2, sw, sh);
+    }
+
+    /// Fit the entire source in the inspector without changing its aspect ratio.
+    pub fn draw_fit(&self, dc: HDC, x: i32, y: i32, w: i32, h: i32) {
+        if let Some((fw, fh)) = fit_dimensions(self.1, self.2, w, h) {
+            self.blit(
+                dc,
+                x + (w - fw) / 2,
+                y + (h - fh) / 2,
+                fw,
+                fh,
+                0,
+                0,
+                self.1,
+                self.2,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn blit(&self, dc: HDC, x: i32, y: i32, w: i32, h: i32, sx: i32, sy: i32, sw: i32, sh: i32) {
         unsafe {
             let src = CreateCompatibleDC(dc);
             if src.is_null() {
@@ -128,19 +150,7 @@ impl Thumbnail {
             let state = SaveDC(dc);
             SetStretchBltMode(dc, HALFTONE);
             SetBrushOrgEx(dc, 0, 0, null_mut());
-            StretchBlt(
-                dc,
-                x,
-                y,
-                w,
-                h,
-                src,
-                (self.1 - sw) / 2,
-                (self.2 - sh) / 2,
-                sw,
-                sh,
-                SRCCOPY,
-            );
+            StretchBlt(dc, x, y, w, h, src, sx, sy, sw, sh, SRCCOPY);
             RestoreDC(dc, state);
             SelectObject(src, obj);
             DeleteDC(src);
@@ -152,5 +162,29 @@ impl Drop for Thumbnail {
         unsafe {
             DeleteObject(self.0);
         }
+    }
+}
+
+fn fit_dimensions(sw: i32, sh: i32, w: i32, h: i32) -> Option<(i32, i32)> {
+    if sw <= 0 || sh <= 0 || w <= 0 || h <= 0 {
+        return None;
+    }
+    let ratio = (w as f64 / sw as f64).min(h as f64 / sh as f64);
+    Some((
+        (sw as f64 * ratio).round().clamp(1., w as f64) as i32,
+        (sh as f64 * ratio).round().clamp(1., h as f64) as i32,
+    ))
+}
+
+#[cfg(test)]
+mod fit_tests {
+    use super::fit_dimensions;
+    #[test]
+    fn inspector_contains_wide_tall_and_square_sources() {
+        assert_eq!(fit_dimensions(320, 200, 260, 78), Some((125, 78)));
+        assert_eq!(fit_dimensions(1920, 1080, 260, 145), Some((258, 145)));
+        assert_eq!(fit_dimensions(200, 320, 260, 80), Some((50, 80)));
+        assert_eq!(fit_dimensions(100, 100, 260, 80), Some((80, 80)));
+        assert_eq!(fit_dimensions(320, 200, 0, 80), None);
     }
 }

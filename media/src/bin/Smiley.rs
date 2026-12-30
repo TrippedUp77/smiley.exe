@@ -1968,14 +1968,11 @@ mod release_note_tests {
     #[test]
     fn current_release_notes_are_bundled_and_scoped() {
         let notes = release_notes(CHANGELOG, VERSION).expect("Missing current release notes");
-        assert!(notes.contains("Favorites"));
-        assert!(notes.contains("preferences"));
-        assert!(notes.contains("Sound FX"));
-        assert!(notes.contains("Plain OLED"));
-        assert!(notes.contains("BlackHole Spectacle"));
-        assert!(notes.contains("individual completion receipts"));
-        assert!(notes.contains("third-party notices"));
-        assert_eq!(VERSION, "0.4.3");
+        assert!(notes.contains("aspect ratio"));
+        assert!(notes.contains("Selected Wallpaper"));
+        assert!(notes.contains("shorter window heights"));
+        assert!(!notes.contains("individual completion receipts"));
+        assert_eq!(VERSION, "0.4.4");
         assert!(!notes.contains("Amber Raptor (DinoEye Amber)"));
         assert!(!notes.contains("silently download eligible releases"));
     }

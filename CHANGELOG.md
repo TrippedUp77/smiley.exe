@@ -1,5 +1,10 @@
 # Smiley release notes
 
+## 0.4.4 (stable: responsive selected wallpaper preview)
+
+- Preserve the full thumbnail aspect ratio in the Selected Wallpaper inspector; letterbox instead of crop. Grid thumbnails retain their previous crop-to-fill appearance.
+- Reflow the inspector at shorter window heights, including high-DPI 16:10 screens and restored windows. The footer continues to show actual playback; all inspector actions remain available.
+
 ## 0.4.3 (stable: native library refresh and bundled Favorites)
 
 - BlackHole Spectacle joins DinoEye Amber and Red Iris Raptor in the optional bundled native DX12 Favorites. The exact Event Horizon v1.0.0 release ZIP and its original third-party notices are included; choose Apply and review the normal trust prompt to play.

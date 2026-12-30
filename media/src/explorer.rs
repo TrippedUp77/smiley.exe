@@ -219,6 +219,7 @@ struct Plan {
     base: i32,
     rail: bool,
     small: bool,
+    compact_inspector: bool,
 }
 impl Plan {
     fn new(w: i32, h: i32, v: &View) -> Self {
@@ -231,9 +232,10 @@ impl Plan {
             left,
             right,
             inner: right + 22,
-            base: h - 407,
+            base: h - if h < 843 { 300 } else { 407 },
             rail,
             small: h < 720,
+            compact_inspector: h < 843,
         }
     }
 }
@@ -323,6 +325,7 @@ impl Library {
             base: b,
             rail,
             small,
+            compact_inspector,
             ..
         } = plan;
         let s = |n| scale(n, self.dpi);
@@ -355,14 +358,62 @@ impl Library {
             (45, r - 10, 164, 10, height - 272),
             (DETAIL, w - 53, 104, 30, 25),
             (DISPLAY, x, b, 260, 180),
-            (POLICY, x, b + 54, 260, 185),
-            (23, x, b + 94, 260, 36),
-            (31, x, b + 138, 127, 30),
-            (STAR, x + 133, b + 138, 127, 30),
-            (RENAME, x, b + 174, 127, 30),
-            (REMOVE, x + 133, b + 174, 127, 30),
-            (24, x + 7, b + 300, 120, 29),
-            (25, x + 133, b + 300, 120, 29),
+            (
+                POLICY,
+                x,
+                b + if compact_inspector { 48 } else { 54 },
+                260,
+                185,
+            ),
+            (
+                23,
+                x,
+                b + if compact_inspector { 86 } else { 94 },
+                260,
+                if compact_inspector { 32 } else { 36 },
+            ),
+            (
+                31,
+                x,
+                b + if compact_inspector { 124 } else { 138 },
+                127,
+                if compact_inspector { 28 } else { 30 },
+            ),
+            (
+                STAR,
+                x + 133,
+                b + if compact_inspector { 124 } else { 138 },
+                127,
+                if compact_inspector { 28 } else { 30 },
+            ),
+            (
+                RENAME,
+                x,
+                b + if compact_inspector { 157 } else { 174 },
+                127,
+                if compact_inspector { 28 } else { 30 },
+            ),
+            (
+                REMOVE,
+                x + 133,
+                b + if compact_inspector { 157 } else { 174 },
+                127,
+                if compact_inspector { 28 } else { 30 },
+            ),
+            (
+                24,
+                x + if compact_inspector { 0 } else { 7 },
+                b + if compact_inspector { 211 } else { 300 },
+                if compact_inspector { 127 } else { 120 },
+                29,
+            ),
+            (
+                25,
+                x + 133,
+                b + if compact_inspector { 211 } else { 300 },
+                if compact_inspector { 127 } else { 120 },
+                29,
+            ),
             (26, 13, y, 94, 31),
             (UPDATE, 114, y, 166, 31),
             (SOUND, w - 351, y, 127, 31),
@@ -875,6 +926,7 @@ impl Library {
             base: b,
             rail,
             small,
+            compact_inspector,
         } = Plan::new(r.right * 96 / d, r.bottom * 96 / d, &self.view);
         let width = right_edge - l;
         label(
@@ -1068,10 +1120,11 @@ impl Library {
         fill(dc, rect(x - 10, 134, 280, 1), LINE);
         let ph = (b - 291).clamp(16, 145);
         let i = self.selected;
-        if ph >= 56 {
+        if ph >= 40 {
             let preview = rect(x, 145, 260, ph);
             if let Some(img) = self.picture(i) {
-                img.draw(dc, preview.left, preview.top, s(260), s(ph));
+                fill(dc, preview, 0);
+                img.draw_fit(dc, preview.left, preview.top, s(260), s(ph));
             } else {
                 text(dc, f[3], preview, "NO PREVIEW", MUTE, true);
             }
@@ -1082,7 +1135,7 @@ impl Library {
             let active = item.id == self.grid.active;
             let damaged = item.damage().is_some();
             let backend = item.backend();
-            let top = if ph < 56 { 139 } else { 150 + ph };
+            let top = if ph < 40 { 139 } else { 150 + ph };
             label(
                 x,
                 top,
@@ -1166,18 +1219,30 @@ impl Library {
             } else {
                 "Local media"
             };
-            label(x, b + 210, 80, 23, "PACKAGE", DIM);
+            let package_top = b + if compact_inspector { 186 } else { 210 };
+            label(x, package_top, 80, 23, "PACKAGE", DIM);
             text(
                 dc,
                 f[3],
-                rect(x + 84, b + 210, 174, 23),
+                rect(x + 84, package_top, 174, 23),
                 trust,
                 if damaged { GOLD } else { WHITE },
                 true,
             );
         }
         label(x, b - 24, 248, 22, "DISPLAY", DIM);
-        label(x, b + 32, 248, 21, "PLAYBACK POLICY", DIM);
+        label(
+            x,
+            b + if compact_inspector { 26 } else { 32 },
+            248,
+            21,
+            "PLAYBACK POLICY",
+            DIM,
+        );
+        // The footer already shows current playback; reclaim the duplicate card on short windows.
+        if compact_inspector {
+            return;
+        }
         frame(dc, rect(x, b + 241, 260, 96), LINE, s(1));
         label(
             x + 10,
@@ -1267,7 +1332,11 @@ mod tests {
                         let plan = Plan::new(width, height, &v);
                         let s = |n| scale(n, dpi);
                         assert!(s(plan.right - plan.left - 405) >= s(54));
-                        assert!(s(plan.base + 329) < s(height - 51));
+                        let action_end = if plan.compact_inspector { 240 } else { 329 };
+                        assert!(s(plan.base + action_end) < s(height - 59));
+                        let ph = (plan.base - 291).clamp(16, 145);
+                        assert!(ph >= 40, "preview missing at {width}x{height}");
+                        assert!(150 + ph + 41 <= plan.base - 77);
                         assert!(s(plan.inner + 260) < s(width));
                         assert_eq!(plan.rail, fold || width < 1030);
                     }
