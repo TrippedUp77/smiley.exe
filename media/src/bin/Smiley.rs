@@ -1993,11 +1993,11 @@ mod release_note_tests {
     #[test]
     fn current_release_notes_are_bundled_and_scoped() {
         let notes = release_notes(CHANGELOG, VERSION).expect("Missing current release notes");
-        assert!(notes.contains("Add Folder"));
-        assert!(notes.contains("resizing"));
-        assert!(notes.contains("redraw"));
+        assert!(notes.contains("thumbnail"));
+        assert!(notes.contains("24 and 64"));
+        assert!(notes.contains("repaint"));
         assert!(!notes.contains("individual completion receipts"));
-        assert_eq!(VERSION, "0.4.5");
+        assert_eq!(VERSION, "0.4.6");
         assert!(!notes.contains("Amber Raptor (DinoEye Amber)"));
         assert!(!notes.contains("silently download eligible releases"));
     }

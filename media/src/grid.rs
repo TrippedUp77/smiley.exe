@@ -154,6 +154,31 @@ pub struct Grid {
     pub cache: VecDeque<(usize, Option<Thumbnail>)>,
 }
 impl Grid {
+    // A full repaint visits cards in order. An LRU smaller than that pass
+    // evicts the next card before every lookup. Include the extra scroll
+    // row (also covers partial rows) and one off-grid inspector preview.
+    fn thumbnail_limit(&self) -> usize {
+        let rows = (self.height.max(0) as usize).div_ceil(self.step.max(1) as usize);
+        ((rows + 1) * self.cols.clamp(1, 9) as usize + 1).clamp(24, 64)
+    }
+    fn thumbnail(
+        &mut self,
+        i: usize,
+        load: impl FnOnce() -> Option<Thumbnail>,
+    ) -> Option<&Thumbnail> {
+        let limit = self.thumbnail_limit();
+        let cache = &mut self.cache;
+        if let Some(at) = cache.iter().position(|(k, _)| *k == i) {
+            let entry = cache.remove(at).unwrap();
+            cache.push_front(entry);
+        } else {
+            if cache.len() >= limit {
+                cache.pop_back();
+            }
+            cache.push_front((i, load()));
+        }
+        cache.front()?.1.as_ref()
+    }
     fn max(&self) -> i32 {
         ((self.shown.len() as i32 + self.cols - 1) / self.cols.max(1) * self.step - self.height)
             .max(0)
@@ -184,6 +209,7 @@ impl Grid {
         self.step = ((self.cell() - self.gap) * 9 / 16)
             .min(scale(if self.compact { 92 } else { 136 }, d))
             + scale(55, d);
+        self.cache.truncate(self.thumbnail_limit());
         self.offset = self.offset.clamp(0, self.max());
     }
     fn card(&self, j: usize) -> RECT {
@@ -250,21 +276,12 @@ impl Library {
         if self.removing.is_some() || i >= self.entries.len() {
             return None;
         }
-        let cache = &mut self.grid.cache;
-        if let Some(at) = cache.iter().position(|(k, _)| *k == i) {
-            let entry = cache.remove(at).unwrap();
-            cache.push_front(entry);
-        } else {
-            if cache.len() >= 24 {
-                cache.pop_back();
-            }
-            let p = self.entries[i]
+        self.grid.thumbnail(i, || {
+            self.entries[i]
                 .thumb
                 .as_ref()
-                .and_then(|p| Thumbnail::load(p, 320));
-            cache.push_front((i, p));
-        }
-        cache.front()?.1.as_ref()
+                .and_then(|p| Thumbnail::load(p, 320))
+        })
     }
     pub fn populate(&mut self, h: HWND) {
         let keep = self.entries.get(self.selected).map(|i| i.id.clone());
@@ -907,5 +924,50 @@ pub fn dispatch(h: HWND, m: u32, a: usize, b: isize, bar: bool) -> Option<isize>
             _ => {}
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    #[test]
+    fn repeated_dense_paints_reuse_partial_rows_and_inspector() {
+        let mut grid = Grid {
+            cols: 7,
+            height: 1896,
+            step: 441,
+            ..Grid::default()
+        };
+        let mut loads = 0;
+        for _ in 0..12 {
+            for id in 0..43 {
+                grid.thumbnail(id, || {
+                    loads += 1;
+                    None
+                });
+            }
+        }
+        assert_eq!(loads, 43);
+    }
+
+    #[test]
+    fn cache_is_bounded_and_shrinks_on_layout() {
+        let mut grid = Grid {
+            cols: 9,
+            height: 6000,
+            step: 147,
+            ..Grid::default()
+        };
+        for id in 0..200 {
+            grid.thumbnail(id, || None);
+        }
+        assert_eq!(grid.cache.len(), 64);
+        grid.height = 480;
+        grid.cols = 3;
+        grid.cache.truncate(grid.thumbnail_limit());
+        assert_eq!(grid.cache.len(), 24);
+        assert_eq!(grid.cache.front().unwrap().0, 199);
+        assert_eq!(grid.cache.back().unwrap().0, 176);
     }
 }

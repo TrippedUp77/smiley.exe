@@ -1,5 +1,10 @@
 # Smiley release notes
 
+## 0.4.6 (stable: thumbnail cache efficiency)
+
+- Retain enough decoded library thumbnails for a full dense grid repaint, including a partial scroll row and the selected wallpaper inspector. This avoids repeated thumbnail decoding when the old fixed 24-entry cache was too small.
+- Keep the least-recently-used cache bounded between 24 and 64 entries, and shrink it when the library layout gets smaller. Thumbnail dimensions, drawing, playback, wallpaper data and trust behavior are unchanged.
+
 ## 0.4.5 (stable: resize redraw hotfix)
 
 - Prevent stale pixels or clipped labels on Add File, Add Folder and other library controls after resizing or restoring/maximizing. Move controls without copying their old pixels, then redraw all controls at their final positions.

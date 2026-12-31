@@ -1,4 +1,4 @@
-param([string]$Bin="$PSScriptRoot\dist\0.4.5\Smiley")
+param([string]$Bin="$PSScriptRoot\dist\0.4.6\Smiley")
 $ErrorActionPreference="Stop"
 $base=Join-Path $PSScriptRoot ('lab\run-'+(Get-Date -Format yyyyMMdd-HHmmss))
 $env:SMILEY_HOME="$base\data"

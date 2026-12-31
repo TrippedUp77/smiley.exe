@@ -48,7 +48,7 @@ try {
  Open-Notes
  Wait-For { [NotesQA]::IsWindowVisible([NotesQA]::GetDlgItem($h,13)) -and ([NotesQA]::Text([NotesQA]::GetDlgItem($h,30))) -eq 'Dismiss' } 'First launch does not show notes'
  $t=[NotesQA]::Text([NotesQA]::GetDlgItem($h,13))
- $required=if($version -ceq '0.4.5'){@('Add Folder','resizing','redraw')}elseif($version -ceq '0.4.4'){@('aspect ratio','Selected Wallpaper','shorter window heights')}elseif($version -ceq '0.4.3'){@('Favorites','BlackHole Spectacle','individual completion receipts','third-party notices','Sound FX','Plain OLED','Compact')}elseif($version -ceq '0.4.3-rc.1'){@('Favorites','Sound FX','Plain OLED','Compact')}elseif($version -ceq '0.4.2'){
+ $required=if($version -ceq '0.4.6'){@('thumbnail','24 and 64','repaint')}elseif($version -ceq '0.4.5'){@('Add Folder','resizing','redraw')}elseif($version -ceq '0.4.4'){@('aspect ratio','Selected Wallpaper','shorter window heights')}elseif($version -ceq '0.4.3'){@('Favorites','BlackHole Spectacle','individual completion receipts','third-party notices','Sound FX','Plain OLED','Compact')}elseif($version -ceq '0.4.3-rc.1'){@('Favorites','Sound FX','Plain OLED','Compact')}elseif($version -ceq '0.4.2'){
   @('Favorites','preferences','optional Web controls','Damaged imports','Interrupted removals','modal','readiness')
  }else{
   @('Amber Raptor','Red Iris Raptor','readiness','settings','stable')

@@ -1,8 +1,8 @@
 param([Parameter(Mandatory)][string]$PreviousSetup,[string]$Fixture="$PSScriptRoot\lab\loop-test\middle.mp4")
 $ErrorActionPreference='Stop'
 if((Get-FileHash $PreviousSetup).Hash -ne '9E34E8AAA0273925DB2D22A5E2A6EA1A747690FEA010E2F7CF06156E73152C6C'){throw 'Expected official RC7 installer'}
-$candidateSetup="$PSScriptRoot\dist\0.4.5\SmileySetup.exe"
-if((Get-Item -LiteralPath $candidateSetup).VersionInfo.ProductVersion -cne '0.4.5'){throw 'Expected stable 0.4.5 installer'}
+$candidateSetup="$PSScriptRoot\dist\0.4.6\SmileySetup.exe"
+if((Get-Item -LiteralPath $candidateSetup).VersionInfo.ProductVersion -cne '0.4.6'){throw 'Expected stable 0.4.6 installer'}
 $fixturePath=(Resolve-Path -LiteralPath $Fixture).Path
 $root=(New-Item -ItemType Directory "$PSScriptRoot\lab\cold-$([guid]::NewGuid())").FullName
 $prev=$env:SMILEY_HOME
