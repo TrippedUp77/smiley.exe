@@ -8,9 +8,17 @@ A lightweight, retro-styled wallpaper engine written in native Rust for Windows 
 
 **Trust & transparency:** [Privacy policy](PRIVACY.md) | [Security policy and private vulnerability reporting](SECURITY.md)
 
-## Downloads and bundled Favorites
+## Download Smiley for Windows
 
-**[Download stable v0.4.5](https://github.com/TrippedUp77/smiley.exe/releases/tag/v0.4.5)** · [Release notes](CHANGELOG.md)
+**[DOWNLOAD SMILEY — Windows installer (.exe)](https://github.com/TrippedUp77/smiley.exe/releases/latest/download/SmileySetup.exe)** — recommended for normal installation.
+
+**[Download portable ZIP (.zip)](https://github.com/TrippedUp77/smiley.exe/releases/latest/download/Smiley-win64.zip)** — extract all files and run `Smiley.exe`. v0.4.5 is under 20 MB as a ZIP.
+
+[View release page and all assets](https://github.com/TrippedUp77/smiley.exe/releases/latest) · [Release notes](CHANGELOG.md)
+
+These two download links go directly to the latest stable release files, not to the release page. Smiley is unsigned; only run files from the official repository.
+
+## Bundled Favorites
 
 The 0.4.5 stable release includes both [DinoEye v0.2.1 Input Fix ZIPs](https://github.com/TrippedUp77/DinoEye-Wallpapers/releases/tag/v0.2.1-native-inputfix) and the original [BlackHole Spectacle v1.0.0 native DX12 ZIP](https://github.com/TrippedUp77/BlackHole_Spectacle/releases/tag/v1.0.0), with their original licenses and notices. Keep all three wallpaper ZIPs next to Smiley.exe and retain EventHorizon-Third-Party-Notices.zip. On a new normal library launch Favorites gains **DinoEye Amber** (Amber Raptor), **Red Iris Raptor**, and **BlackHole Spectacle**. No download is needed. Choose Apply and review the normal trust prompt to play.
 
