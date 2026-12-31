@@ -176,6 +176,7 @@ struct Library {
     rx: Option<Job>,
     close_pending: bool,
     exit_pending: bool,
+    shutdown_job: Option<Receiver<Result<()>>>,
     committing: bool,
     removing: Option<usize>,
     recovery_report: String,
@@ -192,6 +193,7 @@ struct Library {
 // Only scalar, one-shot manager notifications are retained. Paint, timer,
 // control and pointer-bearing Win32 messages keep their original handling.
 const APPLY_DONE: u32 = WM_APP + 80;
+const SHUTDOWN_DONE: u32 = WM_APP + 86;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct UiEvent {
     h: HWND,
@@ -203,6 +205,7 @@ fn retained_message(message: u32) -> bool {
     matches!(
         message,
         APPLY_DONE
+            | SHUTDOWN_DONE
             | CONFIRM_EXIT
             | REFRESH_STATUS
             | PLAY_CONFIRMED
@@ -305,6 +308,9 @@ fn finish_window_request(u: &mut Library, h: HWND) {
 }
 impl Library {
     fn request_close(&mut self) -> bool {
+        if self.shutdown_job.is_some() {
+            return false; // The confirmed shutdown owns closure after process exit.
+        }
         if self.rx.is_some() || self.checking.is_some() {
             self.close_pending = true;
             false
@@ -355,6 +361,7 @@ fn dispatch_ui_event(u: &mut Library, event: UiEvent) -> bool {
                 refresh(child(h, LIST));
                 SetTimer(h, 1, 1300, None);
             }
+            SHUTDOWN_DONE => u.finish_shutdown(h),
             CONFIRM_EXIT => {
                 if u.dialog >= 2 {
                     return false;
@@ -1993,11 +2000,11 @@ mod release_note_tests {
     #[test]
     fn current_release_notes_are_bundled_and_scoped() {
         let notes = release_notes(CHANGELOG, VERSION).expect("Missing current release notes");
-        assert!(notes.contains("thumbnail"));
-        assert!(notes.contains("24 and 64"));
-        assert!(notes.contains("repaint"));
+        assert!(notes.contains("SHUTDOWN"));
+        assert!(notes.contains("15 seconds"));
+        assert!(notes.contains("refresh"));
         assert!(!notes.contains("individual completion receipts"));
-        assert_eq!(VERSION, "0.4.6");
+        assert_eq!(VERSION, "0.4.7");
         assert!(!notes.contains("Amber Raptor (DinoEye Amber)"));
         assert!(!notes.contains("silently download eligible releases"));
     }
@@ -2183,6 +2190,7 @@ mod retained_ui_tests {
         let waiting = RefCell::new(VecDeque::new());
         let events = [
             event(CONFIRM_EXIT, 0, 0),
+            event(SHUTDOWN_DONE, 0, 0),
             event(DONE, 0, 0),
             event(APPLY_DONE, 0, 0),
             event(APPLIED, APPLIED_DEFERRED, 189),
@@ -2231,6 +2239,19 @@ mod retained_ui_tests {
         assert!(waiting.borrow().is_empty());
     }
 
+    #[test]
+    fn early_host_close_cannot_bypass_shutdown_confirmation() {
+        let (_tx, rx) = channel();
+        let mut u = Library {
+            shutdown_job: Some(rx),
+            ..Library::default()
+        };
+        assert!(!u.request_close());
+        assert!(!u.close_pending);
+        assert_eq!(u.take_pending_window_request(), None);
+        u.shutdown_job.take();
+        assert!(u.request_close());
+    }
     #[test]
     fn close_waits_for_apply_and_exit_has_priority() {
         let mut u = Library::default();

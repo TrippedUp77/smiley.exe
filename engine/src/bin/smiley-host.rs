@@ -838,9 +838,11 @@ fn run(startup: smiley::updates::Startup) -> Result<()> {
                             OPEN => open_ui(),
                             REQUEST_EXIT => show_library(true),
                             QUIT => {
-                                let ui = FindWindowW(ui_name().as_ptr(), null());
-                                if !ui.is_null() {
-                                    PostMessageW(ui, WM_CLOSE, 0, 0);
+                                if m.lParam != QUIT_WAIT {
+                                    let ui = FindWindowW(ui_name().as_ptr(), null());
+                                    if !ui.is_null() {
+                                        PostMessageW(ui, WM_CLOSE, 0, 0);
+                                    }
                                 }
                                 break 'main;
                             }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::control::{self, RELOAD};
+use crate::control;
 use windows_sys::Win32::{
     Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE},
     System::Threading::CreateMutexW,
@@ -530,7 +530,7 @@ pub fn remove_import(id: &str) -> Result<()> {
                     .save()
                     .context("Could not restore the previous playback selection")?;
                 if !control::host().is_null() {
-                    let _ = control::send(RELOAD);
+                    let _ = control::refresh_existing_host();
                 }
             }
             return Err(err);

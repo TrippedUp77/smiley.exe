@@ -149,11 +149,48 @@ impl Library {
             );
         }
     }
-    pub fn exit(&self, h: HWND) {
-        let _ = send(QUIT);
-        unsafe {
-            PostMessageW(h, WM_CLOSE, 0, 0);
+    pub fn exit(&mut self, h: HWND) {
+        if self.shutdown_job.is_some() {
+            return;
         }
+        let (tx, rx) = channel();
+        self.shutdown_job = Some(rx);
+        self.close_pending = false;
+        refresh(h);
+        let target = h as usize;
+        thread::spawn(move || {
+            let result = shutdown_confirmed(std::time::Duration::from_secs(15));
+            if tx.send(result).is_ok() {
+                unsafe {
+                    PostMessageW(target as HWND, SHUTDOWN_DONE, 0, 0);
+                }
+            }
+        });
+    }
+    pub fn finish_shutdown(&mut self, h: HWND) {
+        let Some(job) = self.shutdown_job.take() else {
+            return;
+        };
+        self.close_pending = false;
+        self.exit_pending = false;
+        match job
+            .recv()
+            .context("Shutdown confirmation was interrupted")
+            .and_then(|r| r)
+        {
+            Ok(()) => unsafe {
+                PostMessageW(h, WM_CLOSE, 0, 0);
+            },
+            Err(err) => {
+                self.stop_fx(h);
+                self.dialog = 0;
+                self.mode(h, false);
+                self.read_status(h);
+                self.available(h);
+                refresh(h);
+                alert(h, &format!("{err:#}"));
+            }
+        };
     }
     pub fn dialog_action(&mut self, h: HWND, id: usize) -> Result<()> {
         unsafe {
@@ -317,7 +354,11 @@ impl Library {
                         if bye { f[2] } else { f[1] },
                         rect_xy(x - s(236), y - s(24), s(472), s(48)),
                         if bye {
-                            "okay bye loser"
+                            if self.shutdown_job.is_some() {
+                                "Stopping wallpaper host..."
+                            } else {
+                                "okay bye loser"
+                            }
                         } else {
                             "are you sure u want to boot smiley.exe down?"
                         },

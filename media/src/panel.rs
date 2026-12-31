@@ -556,7 +556,7 @@ impl Panel {
                 }
                 c.save()?;
                 if !host().is_null() {
-                    send(RELOAD)?;
+                    refresh_existing_host()?;
                 }
                 self.sheet.values[k] = value;
             } else {

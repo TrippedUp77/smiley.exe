@@ -1,5 +1,12 @@
 # Smiley release notes
 
+## 0.4.7 (stable: confirmed shutdown and playback refresh reliability)
+
+- Confirmed **SHUTDOWN** now verifies the matching wallpaper host executable and waits for that exact process to exit before closing the library. The operation is asynchronous; an early close request cannot report shutdown prematurely.
+- If the host does not finish within 15 seconds or its identity cannot be verified, Smiley keeps the manager available and reports how to retry. The manager does not forcibly terminate the host or send a shutdown to a mismatched executable.
+- Background settings changes and a failed removal rollback now refresh only a running host. They cannot inadvertently restart wallpaper playback when a host has just exited; Apply and Resume retain their intentional behavior.
+- The existing appearance settings, resize/preview layout, thumbnail cache, imports, bundled Favorites, playback, data and public update channel are unchanged.
+
 ## 0.4.6 (stable: thumbnail cache efficiency)
 
 - Retain enough decoded library thumbnails for a full dense grid repaint, including a partial scroll row and the selected wallpaper inspector. This avoids repeated thumbnail decoding when the old fixed 24-entry cache was too small.
